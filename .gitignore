@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Runtime data & secrets (DB + device token + .env)
+data/
+.env
+.env.local
+.env.*.local
+
+# Database files (jika DATABASE_PATH diubah)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Test artifacts
+test-results/
+test-results-ui.json
+playwright-report/
+blob-report/
+coverage/
+
+# Python
+__pycache__/
+*.pyc
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
