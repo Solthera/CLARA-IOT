@@ -28,6 +28,17 @@ app.use(express.json({ limit: '256kb' }));
 // ── Keamanan dasar (Fase D-7) ───────────────────────────────────────────────
 const isProd = process.env.NODE_ENV === 'production' || process.env.COOKIE_SECURE === '1';
 
+// Percaya header X-Forwarded-* HANYA dari loopback, karena cloudflared berjalan di
+// host yang sama. Ini membuat `req.secure` benar untuk request lewat tunnel, tanpa
+// membuka kemungkinan klien LAN memalsukan protokol.
+app.set('trust proxy', 'loopback');
+
+// Atribut Secure pada cookie ditentukan per-request:
+//   - lewat cloudflared (HTTPS)   → Secure aktif
+//   - http://127.0.0.1 / LAN      → Secure mati, supaya login lokal tetap jalan
+// Kalau dipaksa dari env, salah satu dari dua jalur itu pasti rusak.
+const cookieSecure = req => isProd || req.secure;
+
 // Origin yang diizinkan mengirim POST. Diisi dari env (Fase D-1); kalau kosong,
 // hanya localhost yang lolos supaya development tetap jalan tanpa konfigurasi.
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
@@ -173,7 +184,7 @@ app.post('/api/login', wrap(async (req, res) => {
   await query(pool, 'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1,$2,$3)',
     [hash(token), found.id, expiresAt]);
 
-  res.cookie('clara_session', token, { httpOnly: true, sameSite: 'lax', secure: isProd, maxAge: 86400000, path: '/' });
+  res.cookie('clara_session', token, { httpOnly: true, sameSite: 'lax', secure: cookieSecure(req), maxAge: 86400000, path: '/' });
   res.json({ id: found.id, username: found.username, role: found.role });
 }));
 
