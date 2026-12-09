@@ -475,22 +475,9 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
             <span>
               Akses berbasis peran.
               <br />
-              Admin mengoperasikan, pengamat memantau.
+              Akun dibuat oleh administrator — tidak ada pendaftaran mandiri.
             </span>
           </div>
-          <details className="demo-credentials">
-            <summary>Akun awal pengembangan lokal</summary>
-            <p>
-              Admin: <code>admin / ClaraAdmin2026!</code>
-            </p>
-            <p>
-              Pengamat: <code>pengamat / ClaraView2026!</code>
-            </p>
-            <small>
-              Kredensial awal dapat ditentukan melalui .env sebelum database
-              pertama dibuat.
-            </small>
-          </details>
         </form>
         <div className="login-bottom">
           CLARA · Pemrograman IoT <span>2026 / 2027</span>

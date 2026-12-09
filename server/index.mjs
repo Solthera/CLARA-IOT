@@ -20,12 +20,30 @@ if (!process.env.DEVICE_TOKEN && !existsSync(tokenPath)) writeFileSync(tokenPath
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '256kb' }));
+
+// ── Keamanan dasar (Fase D-7) ───────────────────────────────────────────────
+const isProd = process.env.NODE_ENV === 'production' || process.env.COOKIE_SECURE === '1';
+
+// Origin yang diizinkan mengirim POST. Diisi dari env (Fase D-1); kalau kosong,
+// hanya localhost yang lolos supaya development tetap jalan tanpa konfigurasi.
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',').map(s => s.trim()).filter(Boolean);
+const defaultOrigins = [
+  `http://127.0.0.1:${process.env.PORT || 3001}`,
+  'http://127.0.0.1:5173',
+  'http://localhost:5173',
+  `http://localhost:${process.env.PORT || 3001}`,
+];
+const originAllowlist = allowedOrigins.length ? allowedOrigins : defaultOrigins;
+
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
   if (req.path.startsWith('/api')) res.setHeader('Cache-Control', 'no-store');
   if (!['GET', 'HEAD'].includes(req.method) && req.get('origin')) {
-    const allowed = [`http://127.0.0.1:${process.env.PORT || 3001}`, 'http://127.0.0.1:5173', 'http://localhost:5173', `http://localhost:${process.env.PORT || 3001}`];
-    if (!allowed.includes(req.get('origin'))) return res.status(403).json({ error: 'Origin not allowed' });
+    if (!originAllowlist.includes(req.get('origin')))
+      return res.status(403).json({ error: 'Origin not allowed' });
   }
   next();
 });
@@ -72,7 +90,13 @@ app.post('/api/login', async (req, res) => {
   const token = randomBytes(32).toString('hex');
   db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
   db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token), found.id, Date.now() + 86400000);
-  res.cookie('clara_session', token, { httpOnly: true, sameSite: 'strict', maxAge: 86400000, path: '/' });
+  res.cookie('clara_session', token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProd,
+    maxAge: 86400000,
+    path: '/',
+  });
   res.json({ id: found.id, username: found.username, role: found.role });
 });
 app.get('/api/me', user, (req, res) => res.json(req.user));

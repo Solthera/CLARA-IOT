@@ -146,7 +146,7 @@ npm run build
 npm start
 ```
 
-Alamat: `http://127.0.0.1:3001/dashboard`. Admin awal `admin` / `ClaraAdmin2026!`; pengamat `pengamat` / `ClaraView2026!`, kecuali pengguna sudah menggantinya. Jangan jalankan dua server pada port 3001.
+Alamat: `http://127.0.0.1:3001/dashboard`. **Tidak ada password default lagi** (Fase D-3): set `ADMIN_PASSWORD` di `.env` sekali untuk membuat akun awal, lalu hapus variabelnya. Jangan jalankan dua server pada port 3001.
 
 ```powershell
 npm test

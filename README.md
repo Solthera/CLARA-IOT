@@ -41,14 +41,27 @@ Buka **http://127.0.0.1:3001**. Jalankan salah satu mode di atas, bukan keduanya
 
 ### Akun awal
 
-| Peran | Username | Password awal |
-|---|---|---|
-| Admin | `admin` | `ClaraAdmin2026!` |
-| Pengamat | `pengamat` | `ClaraView2026!` |
+**Tidak ada password default di kode.** Akun pertama dibuat dari environment:
 
-Salin `.env.example` menjadi `.env` untuk konfigurasi. `ADMIN_PASSWORD` dan `VIEWER_PASSWORD` diterapkan **hanya saat akun pertama kali dibuat**. Password disimpan sebagai hash bcrypt, sesi menggunakan cookie HttpOnly.
+```bash
+cp .env.example .env
+# isi minimal satu baris:
+ADMIN_PASSWORD=ganti-dengan-password-kuat
+npm start
+```
 
-> **Kredensial di atas hanya untuk pengembangan lokal.** Menu login saat ini menampilkan password default tersebut di UI (`src/main.tsx:484,487`) — itu harus dihapus sebelum deployment publik, bersama origin allowlist dan atribut cookie. Lihat `docs/RENCANA-PERBAIKAN-WEB.md` Fase D. Database dibuat otomatis di `data/clara.sqlite` (jalur ini akan diganti Postgres).
+Server mencetak `[db] akun awal "admin" dibuat dari environment`. Setelah akun ada,
+hapus `ADMIN_PASSWORD` dari `.env` (kalau dibiarkan, server tidak membuat ulang akun yang
+sudah ada — tapi lebih aman dihapus). Kalau `.env` kosong dan database belum punya akun,
+server mencetak peringatan dan login akan selalu gagal.
+
+Password disimpan sebagai hash bcrypt; sesi memakai cookie HttpOnly `SameSite=Lax`, dan
+`Secure` otomatis aktif bila `COOKIE_SECURE=1` atau `NODE_ENV=production`.
+
+> Perubahan Fase D (9 Des 2026): blok kredensial yang dulu dicetak di halaman login sudah
+> **dihapus**. Origin allowlist kini dibaca dari `ALLOWED_ORIGINS`, bukan hardcoded.
+> Sisa pekerjaan keamanan ada di `docs/RENCANA-FASE-D-AUTENTIKASI.md`.
+> Database dibuat otomatis di `data/clara.sqlite` (jalur ini akan diganti Postgres).
 
 Tidak ada riwayat buatan untuk mengisi hari-hari sebelumnya. Simulator mulai merekam sejak server dijalankan, setiap dua detik selama sumber simulator dipilih. Proses otomatis menunggu tombol **Mulai otomatis**.
 

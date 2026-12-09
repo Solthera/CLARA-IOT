@@ -18,7 +18,7 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 |---|---|---|
 | Dokumen & rencana | `[x]` | arsitektur, perbaikan web, ketentuan, kontrol-sortir direvisi |
 | **Fase 0 — spike WAN** | `[x]` | **LULUS**: wss lewat CF Tunnel tembus dari server, browser, dan jaringan luar |
-| Blocker deploy publik (3 hal) | `[ ]` | **belum disentuh** — origin, cookie, kredensial di UI |
+| Blocker deploy publik (3 hal) | `[x]` | **SELESAI 9 Des** — origin env, cookie Lax+Secure, kredensial dihapus |
 | Database (Postgres) | `[ ]` | masih SQLite `node:sqlite` |
 | Transport perangkat (MQTT) | `[ ]` | backend belum punya klien MQTT; broker + tunnel sudah siap |
 | Broker + tunnel | `[x]` | mosquitto :1883+:9001 (localhost) + `wss://mqtt.farelfirdaus.site` |
@@ -96,17 +96,23 @@ Langkah: **[deploy/mqtt/README.md](deploy/mqtt/README.md)**
 
 Tiga hal ini **wajib** beres sebelum ada yang mengakses dari luar. Detail: rencana web Fase D.
 
-- [ ] `ALLOWED_ORIGINS` dibaca dari env, bukan literal di `server/index.mjs:26-30`
-      → bukti: POST dari origin asing dapat 403
-- [ ] Cookie sesi `secure: true` + `sameSite` sesuai topologi (`index.mjs:75`)
-      → bukti: header `Set-Cookie` punya `Secure`
-- [ ] Hapus password default dari UI login (`src/main.tsx:484,487`)
-      → bukti: `grep -r "ClaraAdmin2026" src/` kosong
+- [x] **D-1** `ALLOWED_ORIGINS` dibaca dari env (`server/index.mjs`), fallback localhost
+      → bukti: POST `Origin: https://evil.example` → **403**; origin resmi → 401 (lolos)
+- [x] **D-2** Cookie `sameSite: 'lax'` + `secure` kondisional (`COOKIE_SECURE=1` / `NODE_ENV=production`)
+      → bukti terukur: prod `hasSecure=true`, dev `hasSecure=false`, `HttpOnly=true`, `SameSite=Lax`
+- [x] **D-3** Password default dihapus dari UI **dan** dari seed kode
+      → `src/main.tsx` blok kredensial dihapus; `server/db.mjs` hanya seed dari env;
+      `grep -r "ClaraAdmin2026" src/ server/` kosong
+      → bukti: DB kosong + tanpa env → server cetak peringatan, login 401
+- [x] **D-7 (sebagian)** header `Referrer-Policy: same-origin`, `X-Frame-Options: DENY`
+      (CSP belum — perlu daftar sumber skrip/font dulu)
+- [x] `npm run build` lulus (2010 modul, 12,3 s); `npm test` **8/8 lulus**;
+      `demo-credentials` dibersihkan dari `interface.css` + `styles.css`
 
 Tambahan (bukan blocker tapi cepat):
 
-- [ ] Rate limit `POST /api/commands` (login sudah 15/10 menit)
-- [ ] Header keamanan: CSP, `X-Frame-Options`, `Referrer-Policy`
+- [ ] Rate limit `POST /api/commands` (login sudah 15/10 menit di memori; pindah ke DB di Fase A)
+- [ ] Header `Content-Security-Policy` (menunggu daftar sumber skrip/font yang sah)
 
 ---
 

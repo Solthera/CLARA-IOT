@@ -23,8 +23,25 @@ export function createDatabase(path) {
   if (!db.prepare('PRAGMA table_info(cycles)').all().some(c => c.name === 'disposition')) db.exec("ALTER TABLE cycles ADD COLUMN disposition TEXT NOT NULL DEFAULT 'sorted'");
   db.exec('CREATE TABLE IF NOT EXISTS notification_reads (user_id INTEGER REFERENCES users(id), event_id INTEGER REFERENCES events(id), PRIMARY KEY(user_id,event_id))');
   const insert = db.prepare('INSERT OR IGNORE INTO users (username,password,role) VALUES (?,?,?)');
-  for (const [name, role, pass] of [['admin', 'admin', process.env.ADMIN_PASSWORD || 'ClaraAdmin2026!'], ['pengamat', 'viewer', process.env.VIEWER_PASSWORD || 'ClaraView2026!']]) {
-    if (!db.prepare('SELECT id FROM users WHERE username=?').get(name)) insert.run(name, bcrypt.hashSync(pass, 12), role);
+  // Akun awal hanya dibuat kalau password diberikan lewat .env. Tanpa itu, tidak ada
+  // akun default — mencegah kredensial yang diketahui publik ikut ter-deploy.
+  // Cara membuat akun pertama: set ADMIN_PASSWORD di .env, jalankan sekali, lalu
+  // hapus variabelnya dan ganti password lewat halaman akun.
+  const seeds = [
+    ['admin', 'admin', process.env.ADMIN_PASSWORD],
+    ['pengamat', 'viewer', process.env.VIEWER_PASSWORD],
+  ];
+  for (const [name, role, pass] of seeds) {
+    if (!pass) continue;
+    if (!db.prepare('SELECT id FROM users WHERE username=?').get(name)) {
+      insert.run(name, bcrypt.hashSync(pass, 12), role);
+      console.log(`[db] akun awal "${name}" dibuat dari environment`);
+    }
+  }
+  const userCount = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+  if (userCount === 0) {
+    console.warn('[db] PERINGATAN: belum ada akun. Set ADMIN_PASSWORD di .env lalu restart,');
+    console.warn('[db] atau login akan selalu gagal. Tidak ada password default di kode.');
   }
   return db;
 }
