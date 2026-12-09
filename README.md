@@ -21,10 +21,14 @@ Website full-stack lokal untuk **Chromatic Load-aware Automated Robotic Assortme
 
 ## Menjalankan
 
-Persyaratan: **Node.js 22.x** (terverifikasi v22.23.2) dan npm. SQLite menggunakan modul bawaan `node:sqlite` — berjalan tanpa flag di v22.23.2, tetapi memunculkan `ExperimentalWarning`. Target jangka panjang: PostgreSQL + `pg` (lihat rencana arsitektur), yang menghilangkan ketergantungan pada modul eksperimental ini.
+Persyaratan: **Node.js 22.x** (terverifikasi v22.23.2), npm, dan **PostgreSQL 17** (lihat `deploy/db/`).
+Database: PostgreSQL lewat paket `pg` — **SQLite sudah dihapus** (Fase A, 9 Des 2026).
 
-```powershell
+```bash
 npm install
+cd deploy/db && bash setup.sh      # Postgres + role (lihat deploy/db/README.md)
+# isi .env di root: DATABASE_URL, MIGRATION_DATABASE_URL, ADMIN_PASSWORD
+npm run migrate                    # terapkan skema
 npm run dev
 ```
 
@@ -61,7 +65,9 @@ Password disimpan sebagai hash bcrypt; sesi memakai cookie HttpOnly `SameSite=La
 > Perubahan Fase D (9 Des 2026): blok kredensial yang dulu dicetak di halaman login sudah
 > **dihapus**. Origin allowlist kini dibaca dari `ALLOWED_ORIGINS`, bukan hardcoded.
 > Sisa pekerjaan keamanan ada di `docs/RENCANA-FASE-D-AUTENTIKASI.md`.
-> Database dibuat otomatis di `data/clara.sqlite` (jalur ini akan diganti Postgres).
+>
+> Perubahan Fase A (9 Des 2026): database pindah ke **PostgreSQL**; SQLite dihapus tanpa
+> migrasi data. Detail skema, role, dan tes: `docs/DATABASE.md`.
 
 Tidak ada riwayat buatan untuk mengisi hari-hari sebelumnya. Simulator mulai merekam sejak server dijalankan, setiap dua detik selama sumber simulator dipilih. Proses otomatis menunggu tombol **Mulai otomatis**.
 
@@ -137,12 +143,16 @@ Ilustrasi robot bukan digital twin dan sudut yang ditampilkan merupakan **sudut 
 
 ## Pengujian
 
-```powershell
+```bash
 npm test
 npm run build
 ```
 
-Tes integrasi memakai server port 3199 dan database sementara terisolasi; mencakup otorisasi, eksekusi simulator, import/duplikat/statistik, telemetri perangkat, pengiriman ulang perintah, ACK, dan validasi data. Tidak menggantikan uji hardware.
+Tes integrasi memakai server port 3199 dan **database Postgres sementara** (`clara_test_<random>`)
+yang dibuat dan dihapus per run — database `clara` tidak disentuh. Kalau `TEST_ADMIN_URL` /
+`MIGRATION_URL` tidak diisi, tes integrasi dilewati dengan pesan jelas. Lihat `docs/DATABASE.md`.
+
+Tes meliputi mencakup otorisasi, eksekusi simulator, import/duplikat/statistik, telemetri perangkat, pengiriman ulang perintah, ACK, dan validasi data. Tidak menggantikan uji hardware.
 
 Tes browser opsional menggunakan Microsoft Edge yang terpasang. Jalankan `npm start` di terminal lain, kemudian `npm run test:ui`. Tes browser menggunakan akun awal pada database aplikasi dan meninggalkan riwayat simulasi/perintah pengujian. Screenshot desktop/ponsel dan contoh PDF disimpan di `test-results/`.
 
@@ -150,7 +160,10 @@ Tes browser opsional menggunakan Microsoft Edge yang terpasang. Jalankan `npm st
 
 ```text
 src/                  React + TypeScript, UI responsif
-server/               Express, SQLite, simulator, API perangkat
+server/               Express, PostgreSQL (pg), simulator, API perangkat
+  db/                 pool, runner migrasi, bootstrap, migrations/*.sql
+deploy/db/            Postgres 17 (container, role, backup)
+deploy/mqtt/          mosquitto + cloudflared (Fase 0)
 tests/                Pengujian API dan integrasi database
 docs/                 Kontrak integrasi dan pemetaan ketentuan tugas
 public/               Aset statis

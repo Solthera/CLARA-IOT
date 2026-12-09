@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "start": "node server/index.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:ui": "playwright test"
+    "test:ui": "playwright test",
+    "migrate": "node server/db/migrate.mjs",
+    "migrate:status": "node server/db/migrate.mjs --status"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
@@ -17,6 +19,7 @@
     "express": "^5.1.0",
     "lucide-react": "^0.468.0",
     "multer": "^2.0.2",
+    "pg": "^8.23.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.6",

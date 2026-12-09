@@ -2,11 +2,15 @@
 # ── Init Postgres CLARA ──────────────────────────────────────────────────────
 # Dijalankan OTOMATIS oleh image postgres SEKALI saat folder data masih kosong.
 # Kalau nanti mengubah file ini, isinya TIDAK akan jalan lagi pada volume yang
-# sudah ada — jalankan manual: docker exec -i clara-postgres psql -U <admin> -d clara < 01-roles.sql
+# sudah ada — jalankan manual:
+#   docker exec -i clara-postgres psql -U <admin> -d clara < init/01-roles.sh
 #
-# Membuat dua role dengan hak berbeda:
-#   clara_owner : pemilik schema, dipakai untuk migrasi/DDL
-#   clara_app   : runtime aplikasi, TIDAK boleh DDL
+# Empat role dengan hak berbeda:
+#   clara_owner   : pemilik schema, untuk migrasi/DDL
+#   clara_app     : runtime aplikasi, TIDAK boleh DDL
+#   clara_test    : hanya untuk `npm test` — boleh CREATE/DROP DATABASE
+#                   (supaya tes bisa bikin database sementara sendiri)
+#   clara_admin   : superuser dari POSTGRES_USER, hanya lewat docker exec
 set -euo pipefail
 
 : "${CLARA_OWNER_PASSWORD:?CLARA_OWNER_PASSWORD belum diisi}"
@@ -17,6 +21,8 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-S
   CREATE ROLE clara_owner LOGIN PASSWORD '${CLARA_OWNER_PASSWORD}';
   -- Role runtime: aplikasi. Tidak diberi hak DDL.
   CREATE ROLE clara_app   LOGIN PASSWORD '${CLARA_APP_PASSWORD}';
+  -- Role khusus tes: perlu CREATEDB agar bisa membuat database sementara.
+  CREATE ROLE clara_test  LOGIN PASSWORD '${CLARA_TEST_PASSWORD:-clara_test_local_only}' CREATEDB;
 
   -- Beri hak memiliki schema public kepada clara_owner.
   ALTER SCHEMA public OWNER TO clara_owner;
@@ -37,4 +43,4 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-S
   REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 SQL
 
-echo "[init] role clara_owner + clara_app siap; clara_app tanpa hak DDL"
+echo "[init] role siap: clara_owner (DDL), clara_app (DML), clara_test (CREATEDB)"
