@@ -104,7 +104,7 @@ bash remove-tester.sh     # hapus akun tester (punya akses readwrite clara/#)
 
 | Uji | Hasil |
 |---|---|
-| `local-check.sh` (anon ditolak, auth, round-trip, ACL tolak esp2→backend, kontrol positif, port 9001) | **7/7 lulus** |
+| `local-check.sh` — 8 pemeriksaan, **pakai akun produksi** (tanpa akun tester) | **8/8 lulus** |
 | WS handshake langsung ke origin (`http://127.0.0.1:9001`) | **10/10 → 101** |
 | WS handshake lewat domain | **10/10 → 101** (setelah perbaikan connector duplikat) |
 | `ws-probe.mjs` lewat `wss://mqtt.farelfirdaus.site` | **6/6 round-trip OK** |
@@ -168,6 +168,23 @@ Pada MQTT 3.1.1, pesan yang ditolak ACL **dibuang diam-diam**. `mosquitto_pub` k
 exit code 0. Satu-satunya cara memverifikasi adalah menaruh subscriber sah di topik itu dan
 memastikan **tidak menerima apa pun**. Itu yang dilakukan `local-check.sh` §5, ditambah §5b
 (kontrol positif) supaya tes tidak lulus hanya karena ACL terlalu ketat.
+
+
+### 5. Celah ACL yang ketahuan dari tes sendiri
+
+`local-check.sh` §6 menemukan `backend` punya `write clara/backend/health` tetapi **tidak**
+`read` pada topik itu, sehingga backend tidak bisa berlangganan health-nya sendiri. Sudah
+ditambahkan `topic read clara/backend/health` di `acl`. Tanpa tes kontrol positif, celah ini
+tidak akan pernah terlihat — tes negatif saja selalu "lulus".
+
+Aturan yang dipegang sekarang:
+
+| User | Boleh tulis | Boleh baca |
+|---|---|---|
+| `esp2` | `clara/esp2/{status,telemetry,event,station,ack}` | `clara/esp2/cmd` |
+| `backend` | `clara/esp2/cmd`, `clara/backend/health` | semua `clara/esp2/*`, `clara/backend/health` |
+
+Backend **tidak** boleh menulis status/telemetri esp2 — data itu hanya boleh datang dari perangkat.
 
 ---
 

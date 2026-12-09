@@ -50,7 +50,7 @@ Sudah selesai (9 Des 2026):
 - [x] Mosquitto 2.1.4: `127.0.0.1:1883` (MQTT) + `127.0.0.1:9001` (WebSocket), **hanya localhost**
 - [x] Tunnel `clara-mqtt` → `mqtt.farelfirdaus.site`, Service Type **HTTP** → `localhost:9001`
 - [x] `clara-cloudflared` jalan, 4 connector terdaftar (sin08/sin14/sin21/sin24)
-- [x] `local-check.sh` → **7/7 lulus** (anon ditolak, auth, round-trip, ACL, WS port)
+- [x] `local-check.sh` → **8/8 lulus** (anon ditolak, auth, round-trip, ACL dua arah, WS port)
 - [x] WS handshake: origin `10/10 → 101`, lewat domain `10/10 → 101`
 - [x] `ws-probe.mjs` lewat wss → **6/6 round-trip OK**
 - [x] Dua arah: publish dari wss → subscriber rumah, **latensi 184 ms**
@@ -76,6 +76,9 @@ Langkah: **[deploy/mqtt/README.md](deploy/mqtt/README.md)**
    File `acl` sumber tetap milik host (untuk commit); container memakai `acl.runtime`.
 4. **ACL yang menolak publish tidak memberi error ke publisher** (MQTT 3.1.1 membuang diam-diam).
    Verifikasi hanya lewat "subscriber sah tidak menerima apa pun" + kontrol positif.
+5. **Celah ACL backend** — awalnya `backend` hanya punya `write clara/backend/health` tanpa
+   `read`, jadi tidak bisa berlangganan topik health-nya sendiri. Ketahuan justru dari tes
+   **kontrol positif**; tes negatif saja akan selalu "lulus". Sudah ditambah `topic read`.
 
 ---
 
