@@ -3,11 +3,15 @@ services:
     image: postgres:17-alpine
     container_name: clara-postgres
     restart: unless-stopped
-    # HANYA localhost. Backend CLARA yang jalan di host memakai 127.0.0.1:5432.
+    # HANYA localhost + Tailscale.
+    #   127.0.0.1        → backend CLARA yang jalan di host
+    #   100.105.87.67    → DBeaver/pgAdmin dari laptop lewat tailnet
     # JANGAN ganti ke 0.0.0.0 — Postgres yang terbuka ke internet ditemukan
     # dalam hitungan jam, dan ini menyimpan akun + hash password.
+    # Alamat Tailscale hanya bisa dijangkau perangkat di tailnet yang sama.
     ports:
       - "127.0.0.1:5432:5432"
+      - "${TAILSCALE_IP:-100.105.87.67}:5432:5432"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-clara}
       POSTGRES_USER: ${POSTGRES_ADMIN_USER:-clara_admin}

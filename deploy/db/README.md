@@ -12,7 +12,8 @@ aplikasi lain di server ini (keputusan 9 Des 2026).
 ```text
 container   clara-postgres
 image       postgres:17-alpine   (PostgreSQL 17.12)
-port        127.0.0.1:5432 → 5432    HANYA localhost
+port        127.0.0.1:5432   → backend di host
+            100.105.87.67:5432 → DBeaver dari laptop lewat Tailscale (lihat docs/DBEAVER.md)
 status      healthy
 data        ./data  (bind mount, bukan named volume)
 ```
@@ -123,7 +124,7 @@ Cron harian:
 
 ## Yang TIDAK boleh dilakukan
 
-1. **Jangan** ubah port menjadi `0.0.0.0:5432`. Postgres yang terbuka ke internet ditemukan
+1. **Jangan** ubah port menjadi `0.0.0.0:5432` (bind ke Tailscale boleh, ke `0.0.0.0` tidak). Postgres yang terbuka ke internet ditemukan
    dalam hitungan jam, dan database ini menyimpan akun + hash password.
 2. **Jangan** tambahkan hostname `db.` di cloudflared. Akses dari luar rumah hanya lewat
    SSH tunnel (`ssh -L 5432:127.0.0.1:5432 farel@server`).
