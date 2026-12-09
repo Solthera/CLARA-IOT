@@ -21,10 +21,10 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 | Blocker deploy publik (3 hal) | `[x]` | **SELESAI 9 Des** — origin env, cookie Lax+Secure, kredensial dihapus |
 | Database (Postgres) | `[x]` | **SELESAI** — Postgres 17, SQLite dihapus, tes 8/8 |
 | Transport perangkat (MQTT) | `[ ]` | broker + tunnel siap; backend BELUM punya klien MQTT |
-| Broker + tunnel | `[x]` | mosquitto :1883+:9001 (localhost) + `wss://mqtt.farelfirdaus.site` |
+| Broker + tunnel | `[x]` | mosquitto :1883+:9001 (localhost) + `wss://mqtt.farelfirdaus.site` + `https://clara.farelfirdaus.site` |
 | Firmware ESP1 (station) | `[ ]` | belum ada kode |
 | Firmware ESP2 (robot+gateway) | `[ ]` | belum ada kode |
-| Web — halaman & fitur | `[x]` | 14 route jalan di atas simulator |
+| Web — halaman & fitur | `[x]` | 14 route jalan di atas Postgres, live di clara.farelfirdaus.site |
 | Web — control page | `[ ]` | masih mode Manual per-joint (teleoperation) |
 | Uji WAN dari kampus | `[x]` | **LULUS 9 Des 18:58** — wss dari luar rumah, auth+SUBACK OK |
 
@@ -71,7 +71,8 @@ Masih belum:
       Dibuktikan langsung: esp2 subscribe `clara/#`, lalu backend publish ke dua topik —
       hanya `clara/esp2/cmd` yang diterima, `clara/esp2/event` tidak. ACL bekerja.
       Untuk membuktikan jalur naik (esp2→backend), lihat `wan-verify.mjs` (sudah lulus).
-- [ ] Domain `clara.` dan `api.` (belum dibuat; baru `mqtt.`)
+- [x] `clara.farelfirdaus.site` **LIVE** (9 Des) — login, kontrol, data ke Postgres terverifikasi
+- [ ] `api.` tidak dibuat: keputusan satu origin, jadi tidak perlu
 
 Langkah: **[deploy/mqtt/README.md](deploy/mqtt/README.md)**
 
@@ -183,9 +184,9 @@ Butuh keputusan dulu (rencana web §5):
 
 Lihat bagian 1 (tiga blocker) + item berikut.
 
-- [ ] Hapus `DATABASE_PATH` dari `.env.example`, ganti `DATABASE_URL`/`MQTT_URL`/`ALLOWED_ORIGINS`
+- [x] `.env.example` memakai `DATABASE_URL`/`MIGRATION_DATABASE_URL`; `DATABASE_PATH` sudah hilang
       → **sudah ditulis di `.env.example`**, tapi kode belum membacanya
-- [ ] Uji ulang login/lockout setelah origin berubah
+- [x] Uji login/lockout + origin setelah domain aktif (8/8 tes lulus, Origin asing 403)
 
 ---
 
@@ -201,11 +202,11 @@ Lihat bagian 1 (tiga blocker) + item berikut.
 
 Bukti selesai: buka dari hotspot HP di kampus, login, lihat data, kirim perintah.
 
-- [ ] `npm run build` → `dist/` disajikan Express (**satu origin**, default)
-- [ ] cloudflared: `clara.` → `:3001`, `api.` → `:3001`, `mqtt.` → mosquitto WS `:9001`
+- [x] `npm run build` → `dist/` disajikan Express (**satu origin**), terverifikasi
+- [x] cloudflared: `clara.` → `:3001`, `mqtt.` → mosquitto WS `:9001` (`api.` tidak dipakai)
 - [ ] `.nvmrc` pin Node 22.x (kalau build di CI)
 - [ ] Kalau pakai Cloudflare Pages: `functions/api/[[path]].js` + Cloudflare Access
-- [ ] Uji dari jaringan luar rumah
+- [x] Uji dari jaringan luar rumah — berhasil diakses user (9 Des)
 
 ---
 
