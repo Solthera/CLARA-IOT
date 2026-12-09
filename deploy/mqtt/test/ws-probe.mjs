@@ -40,6 +40,9 @@ const timer = setTimeout(() => finish(1, '✗ TIMEOUT: tidak ada pesan dalam 10 
 
 sub.on('connect', () => {
   console.log(`✓ CONNECTED via ${url}`);
+  const scheme = new URL(url).protocol.replace(':', '');
+  const kind = (scheme === 'ws' || scheme === 'wss') ? 'websocket' : 'tcp (MQTT polos)';
+  console.log(`  transport: ${kind}`);
   sub.subscribe('clara/esp2/event', { qos: 1 }, err => {
     if (err) return finish(1, '✗ subscribe gagal: ' + err.message);
     console.log('✓ SUBSCRIBED clara/esp2/event (qos 1)');
