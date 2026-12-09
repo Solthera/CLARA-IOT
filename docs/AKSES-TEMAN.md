@@ -2,6 +2,9 @@
 
 Tiga cara, dengan konsekuensi berbeda. Pilih sesuai kebutuhan.
 
+**Status: SUDAH LIVE (9 Des 2026).** `https://clara.farelfirdaus.site` aktif — login,
+dashboard, kirim perintah, dan data tersimpan di Postgres semuanya terverifikasi lewat domain publik.
+
 **Status server (terukur 9 Des 2026):**
 
 ```text
@@ -10,7 +13,7 @@ LAN           192.168.100.41 (eno1), 192.168.100.23 (wlo1)
 web           LISTEN 0.0.0.0:3001
 tailnet       farelfrr09@ — 6 perangkat, semuanya milik satu akun
 cloudflared   tunnel clara-mqtt aktif, hostname mqtt. saja
-DNS publik    mqtt.farelfirdaus.site ADA; clara. BELUM ada
+DNS publik    mqtt.farelfirdaus.site ADA; clara.farelfirdaus.site ADA (aktif)
 ```
 
 ---
