@@ -1,0 +1,4 @@
+# Jangan commit kredensial dan data Postgres
+.env
+data/
+backups/

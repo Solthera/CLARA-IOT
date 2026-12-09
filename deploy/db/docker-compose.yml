@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: clara-postgres
+    restart: unless-stopped
+    # HANYA localhost. Backend CLARA yang jalan di host memakai 127.0.0.1:5432.
+    # JANGAN ganti ke 0.0.0.0 — Postgres yang terbuka ke internet ditemukan
+    # dalam hitungan jam, dan ini menyimpan akun + hash password.
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-clara}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-clara_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?isi POSTGRES_ADMIN_PASSWORD di .env}
+      # Dipakai oleh init/00-roles.sh
+      CLARA_OWNER_PASSWORD: ${CLARA_OWNER_PASSWORD:?isi CLARA_OWNER_PASSWORD di .env}
+      CLARA_APP_PASSWORD: ${CLARA_APP_PASSWORD:?isi CLARA_APP_PASSWORD di .env}
+    volumes:
+      # Bind mount (bukan named volume) supaya backup/copy gampang dan jelas
+      # ada di mana datanya.
+      - ./data:/var/lib/postgresql/data
+      # Skrip di sini hanya dijalankan SEKALI, saat folder data masih kosong.
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-clara_admin} -d ${POSTGRES_DB:-clara}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    command:
+      # Tuning untuk server 6.7 GB yang juga menjalankan container lain.
+      - postgres
+      - -c
+      - max_connections=40
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=1GB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - wal_compression=on
+      - -c
+      - log_min_duration_statement=1000
+    shm_size: 256mb
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
