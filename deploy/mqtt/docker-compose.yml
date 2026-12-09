@@ -22,5 +22,21 @@ services:
         max-size: "5m"
         max-file: "2"
 
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: clara-cloudflared
+    restart: unless-stopped
+    # network_mode: host supaya bisa mencapai 127.0.0.1:9001 milik mosquitto
+    # (yang sengaja hanya bind ke localhost, tidak ke 0.0.0.0).
+    network_mode: host
+    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN:?isi TUNNEL_TOKEN di .env}
+    depends_on:
+      - mosquitto
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
 volumes:
   clara-mqtt-data:

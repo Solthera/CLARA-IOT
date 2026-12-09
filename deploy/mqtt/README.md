@@ -1,143 +1,192 @@
-# ── CLARA MOSQUITTO — SPIKE FASE 0 ──────────────────────────────────────────
-# Tujuan: membuktikan MQTT-over-WebSocket lewat Cloudflare Tunnel tembus dari
-# jaringan luar rumah (hotspot HP) sebelum menulis kode aplikasi apa pun.
-#
-# Kalau langkah ini gagal, arsitektur harus diubah (broker cloud / VPS / HTTP).
-# Karena itu dikerjakan paling awal.
+# deploy/mqtt — MOSQUITTO + CLOUDFLARE TUNNEL (Fase 0)
 
-Status: **belum dieksekusi** — tunggu instruksi.
+Tujuan: membuktikan **MQTT-over-WebSocket lewat Cloudflare Tunnel** tembus dari jaringan
+luar rumah, sebelum menulis kode aplikasi apa pun. Kalau ini gagal, arsitektur harus diubah
+(broker cloud / VPS / HTTP), jadi dikerjakan paling awal.
+
+**Status: LULUS 9 Des 2026** — lihat §Hasil verifikasi di bawah.
+
+---
 
 ## Isi folder
 
 ```text
 deploy/mqtt/
-  docker-compose.yml   mosquitto, bind 127.0.0.1:1883 + 127.0.0.1:9001
-  mosquitto.conf       auth wajib, 2 listener (mqtt + websockets), persistence
-  acl                  esp2 / backend / tester
-  setup.sh             generate password acak → passwd + .secrets.txt (0600)
-  test/local-check.sh  6 pemeriksaan: anon ditolak, auth, round-trip, ACL, WS
-  test/ws-test.html    klien browser (mqtt.js) — buka dari HP/laptop di luar rumah
+  docker-compose.yml    mosquitto + cloudflared
+  mosquitto.conf        auth wajib, listener mqtt 1883 + websockets 9001
+  acl                   sumber ACL (di-commit): esp2 / backend / tester
+  setup.sh              password acak → passwd + acl.runtime + .secrets.txt (0600)
+  remove-tester.sh      hapus akun tester setelah spike (JALANKAN INI)
+  test/local-check.sh   7 pemeriksaan lokal (anon, auth, round-trip, ACL, WS)
+  test/ws-probe.mjs     probe WS satu klien (paling berguna dari luar rumah)
+  test/bidir.mjs        dua arah: klien luar → subscriber lokal + latensi
+  test/ws-test.html     klien browser (mqtt.js), buka dari HP
 ```
 
-File yang TIDAK boleh di-commit: `passwd`, `.secrets.txt`, `data/`.
+Tidak di-commit (lihat `.gitignore`): `passwd`, `acl.runtime`, `.secrets.txt`, `.env`, `data/`.
 
-## Langkah
+---
 
-### 1. Setup kredensial + jalankan broker (di farel-server)
+## Arsitektur yang dibuktikan
+
+```text
+klien luar (HP/laptop)                    farel-server (rumah)
+  mqtt.js / ESP2
+        │ wss://mqtt.farelfirdaus.site:443
+        ▼
+   Cloudflare edge  ──tunnel QUIC──►  cloudflared (network_mode: host)
+                                            │ http://localhost:9001
+                                            ▼
+                                      mosquitto  listener 9001 (websockets)
+                                            │
+                                      listener 1883 (mqtt) ◄── backend nanti
+```
+
+Kunci: mosquitto **hanya bind 127.0.0.1**. Satu-satunya jalan masuk adalah tunnel.
+
+---
+
+## Setup (urut)
+
+### 1. Kredensial + broker
 
 ```bash
 cd ~/CLARA-IOT/deploy/mqtt
-bash setup.sh
-docker compose up -d
-docker logs clara-mosquitto --tail 20
+bash setup.sh                 # buat passwd, acl.runtime, .secrets.txt
+docker compose up -d mosquitto
+bash test/local-check.sh      # harus 7/7
 ```
 
-Yang benar: log memuat `Opening websockets listen socket on port 9001` dan
-`Opening ipv4 listen socket on port 1883`, tanpa error.
+### 2. Tunnel (dashboard Cloudflare)
 
-### 2. Tes lokal (masih di server)
+Zero Trust → Networks → Tunnels → Create a tunnel → **Cloudflared** → nama `clara-mqtt`
+→ environment Docker → salin token.
+
+Public Hostname:
+
+| Field | Nilai |
+|---|---|
+| Subdomain | `mqtt` |
+| Domain | `farelfirdaus.site` |
+| Type | **HTTP** (bukan TCP, bukan HTTPS) |
+| URL | `localhost:9001` |
+
+### 3. Jalankan connector
 
 ```bash
-bash test/local-check.sh
-```
-
-Harus lulus 6/6. Ini membuktikan auth dan ACL bekerja sebelum ada yang membuka
-jalur dari internet.
-
-### 3. Buat tunnel (Cloudflare Dashboard — dilakukan pemilik akun)
-
-1. Zero Trust → Networks → Tunnels → **Create a tunnel** → tipe **Cloudflared**.
-2. Nama: `clara-mqtt`.
-3. Pilih environment **Docker**, salin **token** yang muncul.
-4. Tab **Public Hostname** → Add a public hostname:
-
-   | Field | Nilai |
-   |---|---|
-   | Subdomain | `mqtt` |
-   | Domain | `farelfirdaus.site` |
-   | Type | `HTTP` |
-   | URL | `localhost:9001` |
-
-   **Penting:** Service Type = `HTTP`, bukan `TCP`, bukan `HTTPS`. Cloudflare
-   melakukan TLS termination di edge; mosquitto di dalam hanya bicara HTTP/WS polos.
-
-5. Tidak perlu mengatur header WebSocket — CF meneruskan upgrade secara otomatis.
-
-### 4. Jalankan tunnel
-
-Tambahkan blok ini ke `~/CLARA-IOT/deploy/mqtt/docker-compose.yml` (atau file
-compose terpisah) dan isi token ke `.env` folder itu:
-
-```yaml
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    container_name: clara-cloudflared
-    restart: unless-stopped
-    network_mode: host          # supaya bisa mencapai 127.0.0.1:9001
-    command: tunnel --no-autoupdate run --token ${TUNNEL_TOKEN:?isi TUNNEL_TOKEN di .env}
-```
-
-```bash
-echo 'TUNNEL_TOKEN=<token-dari-dashboard>' > .env
+echo 'TUNNEL_TOKEN=<token>' > .env
 chmod 600 .env
-docker compose up -d cloudflared
+docker compose up -d
 docker logs clara-cloudflared --tail 20
 ```
 
-Cek di dashboard: tunnel berstatus **HEALTHY**.
+Yang benar: `Registered tunnel connection` muncul 4× (connIndex 0–3), plus
+`Updated to new configuration ... hostname mqtt.farelfirdaus.site`.
 
-### 5. Tes dari LUAR rumah (bukti utama)
-
-Dari laptop di kampus atau HP dengan data seluler (matikan WiFi):
-
-```bash
-# A. cek DNS + TLS
-curl -I https://mqtt.farelfirdaus.site
-
-# B. tes MQTT-over-WS dengan klien CLI
-docker run --rm -it eclipse-mosquitto:2 \
-  mosquitto_sub -h mqtt.farelfirdaus.site -p 443 --ws \
-  -u tester -P '<password dari .secrets.txt>' -t 'clara/#' -v
-```
-
-Kalau `mosquitto_sub` versi lama tidak punya `--ws`, pakai browser (langkah C).
+### 4. Verifikasi dari luar rumah
 
 ```bash
-# C. atau lewat browser
-#    buka deploy/mqtt/test/ws-test.html (bisa via file://), isi password, klik Connect
+cd deploy/mqtt/test && npm install
+node ws-probe.mjs wss://mqtt.farelfirdaus.site tester '<pass dari ../.secrets.txt>'
 ```
 
-Lalu dari server rumah, kirim pesan:
+Harus: `transport: websocket` → `ROUND-TRIP OK`.
+
+### 5. Setelah lulus
 
 ```bash
-cd ~/CLARA-IOT/deploy/mqtt
-source .secrets.txt
-docker run --rm --network host eclipse-mosquitto:2 \
-  mosquitto_pub -h 127.0.0.1 -p 1883 -u tester -P "$MQTT_TEST_PASS" \
-  -t clara/esp2/event -q 1 -m '{"eid":"wan-proof","seq":1,"col":"red","ok":true}'
+bash remove-tester.sh     # hapus akun tester (punya akses readwrite clara/#)
 ```
 
-**Bukti lulus:** pesan `wan-proof` muncul di terminal/browser di luar rumah dalam < 1 detik.
+---
 
-### 6. Kalau gagal — diagnosis
+## Hasil verifikasi — 9 Des 2026
+
+| Uji | Hasil |
+|---|---|
+| `local-check.sh` (anon ditolak, auth, round-trip, ACL tolak esp2→backend, kontrol positif, port 9001) | **7/7 lulus** |
+| WS handshake langsung ke origin (`http://127.0.0.1:9001`) | **10/10 → 101** |
+| WS handshake lewat domain | **10/10 → 101** (setelah perbaikan connector duplikat) |
+| `ws-probe.mjs` lewat `wss://mqtt.farelfirdaus.site` | **6/6 round-trip OK** |
+| Dua arah: publish dari wss → subscriber `127.0.0.1:1883` | **OK, latensi 184 ms** |
+| Browser sungguhan (mqtt.js di halaman) lewat wss | **ROUND-TRIP OK** |
+
+---
+
+## Empat masalah nyata yang ditemukan saat eksekusi
+
+Ditulis karena semuanya akan terulang kalau tidak dicatat.
+
+### 1. Connector duplikat → 502 intermiten (paling menjebak)
+
+Gejala: WS handshake lewat domain berhasil kadang-kadang (1 dari 5, lalu 1 dari 10),
+sisanya **502**. Origin lokal selalu 101. Log cloudflared hanya mencatat request yang
+berhasil, jadi terlihat seperti "origin kadang mati".
+
+Penyebab: **dua proses cloudflared memakai token tunnel yang sama** — satu container
+`competent_germain` (dibuat manual saat mengambil token di dashboard) plus `clara-cloudflared`
+dari compose. Cloudflare membagi request ke kedua connector; request yang jatuh ke connector
+yang tidak punya ingress aktif menghasilkan 502 di edge.
+
+Deteksi:
+
+```bash
+docker ps --format '{{.Names}}' | xargs -I{} sh -c \
+  'docker inspect {} --format "{{.Name}} {{join .Config.Cmd \" \"}}" | grep -q "--token" && echo {}'
+pgrep -af 'cloudflared.*run --token'
+```
+
+**Aturan: satu tunnel = satu connector.** Kalau mau jalankan manual untuk debug, matikan
+yang dari compose dulu.
+
+### 2. `Sec-WebSocket-Protocol: mqtt` wajib
+
+Mosquitto menutup koneksi **tanpa HTTP response** (`Empty reply from server`) kalau header
+subprotocol tidak dikirim. `mqtt.js` mengirimnya otomatis; `curl` manual tidak.
+
+Ini penting saat mendiagnosis: `curl` tanpa header akan selalu gagal dan membuat origin
+terlihat rusak padahal sehat.
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' --http1.1 \
+  -H 'Sec-WebSocket-Protocol: mqtt' \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  https://mqtt.farelfirdaus.site/
+```
+
+### 3. mosquitto 2.1.4 menolak `passwd`/`acl` world-readable
+
+`Warning: File ... has world readable permissions. Future versions will refuse to load this file.`
+Bukan kosmetik. Karena mosquitto di container jalan sebagai uid **1883**, `setup.sh` melakukan
+`chown 1883:1883` + `chmod 600`. File `acl` sumber tetap milik host user (supaya bisa di-commit);
+yang dipakai container adalah salinan `acl.runtime`.
+
+### 4. ACL yang menolak publish TIDAK memberi error ke publisher
+
+Pada MQTT 3.1.1, pesan yang ditolak ACL **dibuang diam-diam**. `mosquitto_pub` keluar dengan
+exit code 0. Satu-satunya cara memverifikasi adalah menaruh subscriber sah di topik itu dan
+memastikan **tidak menerima apa pun**. Itu yang dilakukan `local-check.sh` §5, ditambah §5b
+(kontrol positif) supaya tes tidak lulus hanya karena ACL terlalu ketat.
+
+---
+
+## Diagnosis cepat
 
 | Gejala | Penyebab | Tindakan |
 |---|---|---|
-| `curl` 502/1033 | cloudflared tidak jalan atau URL salah | cek `docker logs clara-cloudflared`, pastikan `localhost:9001` |
-| `curl` 404 | Service Type bukan HTTP, atau path salah | set Type=HTTP, URL=`localhost:9001` |
-| connect timeout | mosquitto tidak listen di 9001 | `ss -ltn \| grep 9001` di host |
-| `not authorised` | username/password salah | cek `.secrets.txt`, `cut -d: -f1 passwd` |
-| connect tapi langsung putus | `allow_anonymous false` + klien kirim kosong | pastikan mqtt.js mengirim username |
-| WS upgrade gagal | Service Type TCP | ganti ke HTTP |
+| 502 **kadang-kadang** | connector duplikat | §masalah 1 — sisakan satu |
+| 502 selalu | cloudflared mati, URL salah, atau Type bukan HTTP | `docker logs clara-cloudflared`, cek ingress |
+| 404 | Service Type TCP/HTTPS, atau path salah | set Type=HTTP, URL=`localhost:9001` |
+| `Empty reply` dari origin | header `Sec-WebSocket-Protocol` tidak dikirim | §masalah 2 |
+| `not authorised` | username/password salah | `source .secrets.txt`, cocokkan |
+| connect lalu langsung putus | `allow_anonymous false` + klien tanpa kredensial | pastikan username terkirim |
+| timeout | mosquitto tidak listen 9001 | `ss -ltn \| grep 9001` |
 
-### 7. Setelah spike lulus
+---
 
-1. Hapus akun `tester` dari `acl` dan `passwd` (regenerate `passwd` tanpa tester).
-2. Catat hasilnya di `PROGRESS.md` §0 Fase 0.
-3. Baru lanjut Fase D (3 blocker) → Fase A (Postgres) → Fase B (MQTT backend).
+## Yang TIDAK dibuktikan spike ini
 
-## Yang TIDAK dibuktikan oleh spike ini
-
-- Perilaku ESP32 sungguhan (RAM, TLS handshake, reconnect 4 jam). Itu Fase 3.
-- Throughput/kuota. Spike hanya membuktikan jalur + auth.
-- Ketahanan hotspot HP tidur. Itu uji Fase 6.
+- Perilaku ESP32 sungguhan (RAM TLS, reconnect 4 jam, buffer LittleFS) → Fase 3.
+- Throughput dan kuota hotspot → uji Fase 6.
+- Ketahanan hotspot HP tidur / channel berubah → uji Fase 6.

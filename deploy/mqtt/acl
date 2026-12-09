@@ -22,5 +22,3 @@ topic write clara/esp2/cmd
 topic write clara/backend/health
 
 # Akun uji untuk spike Fase 0. HAPUS setelah spike selesai.
-user tester
-topic readwrite clara/#
