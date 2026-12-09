@@ -19,8 +19,8 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 | Dokumen & rencana | `[x]` | arsitektur, perbaikan web, ketentuan, kontrol-sortir direvisi |
 | **Fase 0 — spike WAN** | `[x]` | **LULUS**: wss lewat CF Tunnel tembus dari server, browser, dan jaringan luar |
 | Blocker deploy publik (3 hal) | `[x]` | **SELESAI 9 Des** — origin env, cookie Lax+Secure, kredensial dihapus |
-| Database (Postgres) | `[ ]` | masih SQLite `node:sqlite` |
-| Transport perangkat (MQTT) | `[ ]` | backend belum punya klien MQTT; broker + tunnel sudah siap |
+| Database (Postgres) | `[x]` | **SELESAI** — Postgres 17, SQLite dihapus, tes 8/8 |
+| Transport perangkat (MQTT) | `[ ]` | broker + tunnel siap; backend BELUM punya klien MQTT |
 | Broker + tunnel | `[x]` | mosquitto :1883+:9001 (localhost) + `wss://mqtt.farelfirdaus.site` |
 | Firmware ESP1 (station) | `[ ]` | belum ada kode |
 | Firmware ESP2 (robot+gateway) | `[ ]` | belum ada kode |
@@ -116,19 +116,32 @@ Tambahan (bukan blocker tapi cepat):
 
 ---
 
-## 2. Fase A — Postgres menggantikan SQLite
+## 2. Fase A — Postgres menggantikan SQLite — SELESAI (9 Des 2026)
 
-Bukti selesai: `npm test` lulus, `/dashboard` menampilkan data dari Postgres, `psql` menunjukkan
-baris di `sorting_events` + `power_samples`.
+Keputusan: **tanpa migrasi data** (isinya dummy), SQLite dihapus total.
 
-- [ ] `docker-compose.yml`: Postgres 17, volume, `shared_buffers 128MB`, RAM 512MB,
-      port **tidak** di-publish ke host
-- [ ] `server/db/pool.mjs` (`pg.Pool`) + `server/db/migrations/001_init.sql` (DDL 6 tabel)
-- [ ] SQL dikumpulkan di `server/db/queries.mjs`, tidak disebar di route
-- [ ] Semua `db.prepare(...)` di `server/index.mjs` diganti query `pg`
-- [ ] `/api/dashboard`, `/history`, `/cycles`, `/reports` membaca skema baru
-- [ ] Simulator menulis lewat jalur yang **sama** dengan collector (bukan bypass)
-- [ ] Migrasi data SQLite lama: **tidak dimigrasi** (keputusan), arsip CSV kalau perlu
+Sudah selesai & terverifikasi:
+
+- [x] `deploy/db/`: Postgres 17-alpine, `127.0.0.1:5432` saja, tuning untuk server 6,7 GB
+      (max_connections 40, shared_buffers 256MB), bind mount, backup + restore teruji
+- [x] Tiga role terpisah, TERBUKTI: `clara_owner` (DDL), `clara_app` (DML, ditolak CREATE/DROP),
+      `clara_test` (CREATEDB untuk tes, NOINHERIT)
+- [x] `server/db/pool.mjs` + parser BIGINT→Number (temuan: id jadi string tanpa ini)
+- [x] `server/db/migrate.mjs` idempoten + tabel `schema_migrations`
+- [x] Migrasi: `001_init` (8 tabel), `002_login_attempts`, `003_grants`
+- [x] `server/db/bootstrap.mjs` untuk database baru (init hanya jalan sekali)
+- [x] 52 `db.prepare` → query `pg`; semua handler async; `date_bin` untuk bucket;
+      `count(*) FILTER` untuk statistik
+- [x] `server/db.mjs` (SQLite) **dihapus**; `node:sqlite` tidak dipakai lagi
+- [x] Rate limit login pindah ke tabel `login_attempts` (restart tidak mereset)
+- [x] Tes: database sementara `clara_test_<random>` per run, dibuat + di-drop otomatis;
+      SKIP dengan pesan jelas kalau URL tidak diisi
+- [x] **`npm test` 8/8 lulus di Postgres**; `npm run build` lulus
+- [x] Verifikasi runtime: siklus simulator nyata tercatat (5 siklus, avg 12,0 s),
+      export CSV, history bucket, notifications, account — semua 200
+
+Belum (sengaja ditunda): normalisasi `measurements` → `runs`/`zone_readings`/`power_samples`.
+Alasannya: itu mengubah kontrak API dan frontend; jangan digabung dengan penggantian database.
 
 ---
 
