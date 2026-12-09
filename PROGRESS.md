@@ -17,10 +17,11 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 | Area | Status | Catatan |
 |---|---|---|
 | Dokumen & rencana | `[x]` | arsitektur, perbaikan web, ketentuan, kontrol-sortir direvisi |
+| **Fase 0 — spike WAN (mosquitto lokal)** | `[~]` | **broker + auth + ACL + WS lokal TERBUKTI; tunnel CF belum dibuat** |
 | Blocker deploy publik (3 hal) | `[ ]` | **belum disentuh** — origin, cookie, kredensial di UI |
 | Database (Postgres) | `[ ]` | masih SQLite `node:sqlite` |
-| Transport perangkat (MQTT) | `[ ]` | masih HTTP polling |
-| Broker + tunnel | `[ ]` | belum ada mosquitto / cloudflared untuk CLARA |
+| Transport perangkat (MQTT) | `[ ]` | backend belum punya klien MQTT; broker sudah siap |
+| Broker + tunnel | `[~]` | mosquitto jalan di 127.0.0.1:1883 + :9001; tunnel belum |
 | Firmware ESP1 (station) | `[ ]` | belum ada kode |
 | Firmware ESP2 (robot+gateway) | `[ ]` | belum ada kode |
 | Web — halaman & fitur | `[x]` | 14 route jalan di atas simulator |
@@ -34,6 +35,39 @@ Angka yang relevan (diukur 9 Des 2026 di farel-server):
 - Tidak ada listener `5432` → Postgres belum pernah dipasang
 - Kode: `src/` 2.934 baris TS/TSX (14 route) · `server/` 3 file `.mjs` (25 endpoint `/api/*`)
 - Tes: 8 backend (`node --test`) + 2 spec Playwright
+
+---
+
+## 0b. Fase 0 — Spike WAN (MQTT-over-WSS tembus dari luar rumah)
+
+Jalur yang dibuktikan: `ESP2/browser → wss://mqtt.<domain>:443 → cloudflared → mosquitto:9001`.
+
+Sudah selesai di server (9 Des 2026):
+
+- [x] `deploy/mqtt/` dibuat: compose, `mosquitto.conf`, `acl`, `setup.sh`, test
+- [x] Kredensial acak untuk `esp2`, `backend`, `tester` → `passwd` (0600, owner 1883) + `.secrets.txt` (0600)
+- [x] Mosquitto 2.1.4 jalan: `127.0.0.1:1883` (MQTT) + `127.0.0.1:9001` (WebSocket), keduanya **hanya localhost**
+- [x] Password file & ACL permission benar (tanpa warning "world readable")
+- [x] `bash test/local-check.sh` → **7/7 lulus**: anon ditolak, auth diterima, round-trip, ACL tolak esp2→backend, kontrol positif backend, port 9001
+- [x] WebSocket round-trip nyata lewat `ws://127.0.0.1:9001` (`ws-probe.mjs`): subscribe + publish + terima = OK
+
+Belum selesai (butuh akun Cloudflare):
+
+- [ ] Tunnel `clara-mqtt` dibuat di Zero Trust → Public Hostname `mqtt.farelfirdaus.site` → `HTTP` → `localhost:9001`
+- [ ] `clara-cloudflared` jalan, tunnel HEALTHY
+- [ ] **Tes dari hotspot HP di luar rumah** → ini bukti final Fase 0
+- [ ] Hapus akun `tester` setelah spike lulus
+
+Langkah lengkap: **[deploy/mqtt/README.md](deploy/mqtt/README.md)**
+
+Catatan teknis yang ditemukan saat eksekusi:
+
+- `node:sqlite` tidak relevan di sini, tapi mosquitto 2.1.4 **menolak** `passwd`/`acl` yang
+  world-readable. `setup.sh` sudah chown ke uid 1883 + chmod 600.
+- ACL pada MQTT 3.1.1 membuang pesan yang ditolak **tanpa error** ke publisher. Verifikasi hanya
+  bisa lewat "subscriber sah tidak menerima apa pun" — itu yang dipakai `local-check.sh`.
+- Tunnel lo dibuat dari dashboard (token), bukan `cloudflared tunnel login`, karena
+  `~/.cloudflared` tidak ada di server ini.
 
 ---
 

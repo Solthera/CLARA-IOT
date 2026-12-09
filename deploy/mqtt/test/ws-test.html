@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CLARA — MQTT WebSocket test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, -apple-system, sans-serif; background:#0d1117; color:#e6edf3;
+         margin:0; padding:20px; line-height:1.5; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  p.sub { color:#8b949e; font-size:13px; margin:0 0 18px; }
+  fieldset { border:1px solid #30363d; border-radius:8px; padding:14px; margin:0 0 14px; }
+  legend { font-size:12px; color:#8b949e; padding:0 6px; text-transform:uppercase; letter-spacing:.06em; }
+  label { display:block; font-size:12px; color:#8b949e; margin:8px 0 4px; }
+  input { width:100%; box-sizing:border-box; background:#161b22; border:1px solid #30363d;
+          color:#e6edf3; border-radius:6px; padding:9px 10px; font:inherit; font-size:14px; }
+  button { background:#238636; border:1px solid #2ea043; color:#fff; border-radius:6px;
+           padding:9px 16px; font:inherit; font-size:14px; cursor:pointer; margin:10px 6px 0 0; }
+  button.alt { background:#21262d; border-color:#30363d; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  #status { font-size:13px; padding:8px 10px; border-radius:6px; background:#161b22;
+            border:1px solid #30363d; margin-bottom:10px; }
+  #status.ok { border-color:#2ea043; color:#3fb950; }
+  #status.err { border-color:#f85149; color:#f85149; }
+  #log { background:#010409; border:1px solid #30363d; border-radius:6px; padding:10px;
+         font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px;
+         height:300px; overflow:auto; white-space:pre-wrap; word-break:break-all; }
+  .in { color:#3fb950; } .out { color:#58a6ff; } .sys { color:#8b949e; } .err { color:#f85149; }
+</style>
+</head>
+<body>
+<h1>CLARA — tes MQTT over WebSocket</h1>
+<p class="sub">Buka file ini dari laptop/HP di jaringan luar rumah. Kalau pesan masuk ke log,
+jalur <code>wss://</code> lewat Cloudflare Tunnel tembus.</p>
+
+<fieldset>
+  <legend>Koneksi</legend>
+  <label for="url">URL broker</label>
+  <input id="url" value="wss://mqtt.farelfirdaus.site" spellcheck="false">
+  <label for="user">Username</label>
+  <input id="user" value="tester" spellcheck="false">
+  <label for="pass">Password</label>
+  <input id="pass" type="password" spellcheck="false">
+  <label for="topic">Topik langganan</label>
+  <input id="topic" value="clara/#" spellcheck="false">
+  <div>
+    <button id="connect">Connect &amp; subscribe</button>
+    <button id="publish" class="alt" disabled>Kirim pesan uji</button>
+    <button id="disconnect" class="alt" disabled>Disconnect</button>
+  </div>
+</fieldset>
+
+<div id="status">Belum terhubung.</div>
+<div id="log"></div>
+
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const log = (msg, cls = 'sys') => {
+  const el = document.createElement('div');
+  el.className = cls;
+  el.textContent = `[${new Date().toLocaleTimeString('en-GB')}] ${msg}`;
+  $('log').appendChild(el);
+  $('log').scrollTop = $('log').scrollHeight;
+};
+const setStatus = (text, cls = '') => {
+  $('status').textContent = text;
+  $('status').className = cls;
+};
+
+let client = null;
+
+$('connect').onclick = () => {
+  const url = $('url').value.trim();
+  const topic = $('topic').value.trim();
+  if (!/^wss?:\/\//.test(url)) return setStatus('URL harus diawali wss:// atau ws://', 'err');
+
+  setStatus('Menghubungkan…');
+  log(`connect ${url} sebagai ${$('user').value}`, 'out');
+
+  client = mqtt.connect(url, {
+    username: $('user').value,
+    password: $('pass').value,
+    clientId: 'clara-test-' + Math.random().toString(16).slice(2, 10),
+    keepalive: 30,
+    connectTimeout: 15000,
+    reconnectPeriod: 0,
+  });
+
+  client.on('connect', () => {
+    setStatus(`Terhubung ke ${url}`, 'ok');
+    log('CONNECTED (protokol: ' + (client.stream ? client.stream.socket?.protocol || 'ws' : 'ws') + ')', 'ok');
+    client.subscribe(topic, { qos: 1 }, err => {
+      if (err) return log('subscribe gagal: ' + err.message, 'err');
+      log(`subscribe "${topic}" qos 1 → OK`, 'ok');
+      $('publish').disabled = false;
+      $('disconnect').disabled = false;
+      $('connect').disabled = true;
+    });
+  });
+
+  client.on('message', (t, payload) => {
+    log(`RECV ${t} → ${payload.toString()}`, 'in');
+    setStatus(`Pesan diterima di ${t}`, 'ok');
+  });
+
+  client.on('error', err => {
+    log('ERROR: ' + err.message, 'err');
+    setStatus('Gagal: ' + err.message, 'err');
+  });
+
+  client.on('close', () => {
+    log('connection closed', 'sys');
+    $('publish').disabled = true;
+    $('disconnect').disabled = true;
+    $('connect').disabled = false;
+  });
+};
+
+$('publish').onclick = () => {
+  const payload = JSON.stringify({
+    eid: 'test-' + Date.now(),
+    seq: 1, col: 'red',
+    zones: [{ z: 1, r: 812, g: 120, b: 95, c: 1100, ir: 1 }],
+    bin: 'upper_left', ok: true, cycle_ms: 3820, p_avg: 5.4, p_max: 9.1,
+  });
+  client.publish('clara/esp2/event', payload, { qos: 1 });
+  log(`SENT clara/esp2/event → ${payload}`, 'out');
+};
+
+$('disconnect').onclick = () => client && client.end(true);
+</script>
+</body>
+</html>

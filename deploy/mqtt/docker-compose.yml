@@ -1,0 +1,26 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: clara-mosquitto
+    restart: unless-stopped
+    ports:
+      # HANYA localhost. cloudflared (network_mode: host) yang meneruskan.
+      # Jangan ganti ke 0.0.0.0 kecuali kamu benar-benar paham risikonya.
+      - "127.0.0.1:1883:1883"   # MQTT polos, untuk backend di server ini
+      - "127.0.0.1:9001:9001"   # MQTT-over-WebSocket, untuk ESP2 + browser via tunnel
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      # acl.runtime dibuat oleh setup.sh (chown uid 1883, chmod 600).
+      # File sumber `acl` yang di-commit tidak bisa dipakai langsung karena
+      # mosquitto menolak file world-readable.
+      - ./acl.runtime:/mosquitto/config/acl:ro
+      - ./passwd:/mosquitto/config/passwd:ro
+      - clara-mqtt-data:/mosquitto/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  clara-mqtt-data:

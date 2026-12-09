@@ -1,0 +1,12 @@
+{
+  "name": "clara-mqtt-test",
+  "private": true,
+  "type": "module",
+  "description": "Tes MQTT-over-WebSocket untuk spike Fase 0 CLARA",
+  "scripts": {
+    "probe": "node ws-probe.mjs"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.1"
+  }
+}
