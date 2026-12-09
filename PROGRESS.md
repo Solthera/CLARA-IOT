@@ -60,7 +60,11 @@ Sudah selesai (9 Des 2026):
 
 Masih belum:
 
-- [ ] Uji dari **hotspot HP di kampus** (bukan dari server) — ini bukti lapangan sebenarnya
+- [ ] Uji dari **hotspot HP di kampus** — DITUNDA (9 Des 2026), bukan gagal.
+      Alasan: belum dijalankan. Jalur wss sudah terbukti dari server + browser sungguhan,
+      jadi ini uji lapangan jaringan seluler, bukan verifikasi arsitektur.
+      Kredensial sudah ada di `deploy/mqtt/.secrets.txt` (tidak perlu setup akun baru);
+      `esp2` adalah username broker, bukan perangkat keras.
 - [ ] Domain `clara.` dan `api.` (belum dibuat; baru `mqtt.`)
 
 Langkah: **[deploy/mqtt/README.md](deploy/mqtt/README.md)**
