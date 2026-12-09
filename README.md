@@ -2,9 +2,26 @@
 
 Website full-stack lokal untuk **Chromatic Load-aware Automated Robotic Assortment**, pengembangan robotic arm CITRA berbasis ESP32 dan PCA9685.
 
+> ## ⚠ Kondisi project (9 Des 2026): WAN, bukan LAN
+>
+> Aplikasi yang dijelaskan di README ini ditulis untuk **semua di satu LAN** (backend, database,
+> ESP32) dengan perangkat polling HTTP. Kondisi aktual: **server di rumah, alat di kampus,
+> internet lewat hotspot HP**. Kode belum mengikuti kondisi itu.
+>
+> Dokumen yang harus dibaca lebih dulu:
+>
+> - **[docs/RENCANA-ARSITEKTUR.md](docs/RENCANA-ARSITEKTUR.md)** — target: MQTT-over-WSS 443,
+>   ESP2 gateway tunggal, ESP-NOW lokal, PostgreSQL, skema tabel, kontrak perintah.
+> - **[docs/RENCANA-PERBAIKAN-WEB.md](docs/RENCANA-PERBAIKAN-WEB.md)** — apa yang dipertahankan
+>   dari aplikasi ini, apa yang diganti, fase A–F, dan definisi selesai.
+>
+> README ini tetap akurat sebagai **dokumentasi aplikasi yang berjalan sekarang** (simulator,
+> halaman, import/export, laporan). Jangan menambahkan klaim integrasi hardware di sini sebelum
+> firmware benar-benar ada.
+
 ## Menjalankan
 
-Persyaratan: **Node.js 24 LTS** dan npm. SQLite menggunakan modul bawaan `node:sqlite`.
+Persyaratan: **Node.js 22.x** (terverifikasi v22.23.2) dan npm. SQLite menggunakan modul bawaan `node:sqlite` — berjalan tanpa flag di v22.23.2, tetapi memunculkan `ExperimentalWarning`. Target jangka panjang: PostgreSQL + `pg` (lihat rencana arsitektur), yang menghilangkan ketergantungan pada modul eksperimental ini.
 
 ```powershell
 npm install
@@ -29,9 +46,11 @@ Buka **http://127.0.0.1:3001**. Jalankan salah satu mode di atas, bukan keduanya
 | Admin | `admin` | `ClaraAdmin2026!` |
 | Pengamat | `pengamat` | `ClaraView2026!` |
 
-Salin `.env.example` menjadi `.env` untuk konfigurasi. `ADMIN_PASSWORD` dan `VIEWER_PASSWORD` diterapkan **hanya saat akun pertama kali dibuat**. Password disimpan sebagai hash bcrypt, sesi menggunakan cookie HttpOnly. Menu login menampilkan kredensial default untuk kemudahan demo lokal; nilainya tidak mengikuti perubahan `.env`.
+Salin `.env.example` menjadi `.env` untuk konfigurasi. `ADMIN_PASSWORD` dan `VIEWER_PASSWORD` diterapkan **hanya saat akun pertama kali dibuat**. Password disimpan sebagai hash bcrypt, sesi menggunakan cookie HttpOnly.
 
-Database dibuat otomatis di `data/clara.sqlite`. Tidak ada riwayat buatan untuk mengisi hari-hari sebelumnya. Simulator mulai merekam sejak server dijalankan, setiap dua detik selama sumber simulator dipilih. Proses otomatis menunggu tombol **Mulai otomatis**.
+> **Kredensial di atas hanya untuk pengembangan lokal.** Menu login saat ini menampilkan password default tersebut di UI (`src/main.tsx:484,487`) — itu harus dihapus sebelum deployment publik, bersama origin allowlist dan atribut cookie. Lihat `docs/RENCANA-PERBAIKAN-WEB.md` Fase D. Database dibuat otomatis di `data/clara.sqlite` (jalur ini akan diganti Postgres).
+
+Tidak ada riwayat buatan untuk mengisi hari-hari sebelumnya. Simulator mulai merekam sejak server dijalankan, setiap dua detik selama sumber simulator dipilih. Proses otomatis menunggu tombol **Mulai otomatis**.
 
 ## Halaman
 
@@ -88,7 +107,7 @@ Semua modul memakai satu sesi server (cookie HttpOnly) pada domain yang sama. Re
 
 ## Integrasi perangkat
 
-Lihat **[docs/ESP32-API.md](docs/ESP32-API.md)** untuk protokol HTTP, telemetri, antrean perintah, dan ACK.
+Lihat **[docs/ESP32-API.md](docs/ESP32-API.md)** untuk protokol HTTP, telemetri, antrean perintah, dan ACK — **dokumen warisan** (asumsi satu LAN). Kontrak pengganti: **[docs/RENCANA-ARSITEKTUR.md](docs/RENCANA-ARSITEKTUR.md)** §7–§8 (MQTT + state machine).
 
 Firmware CITRA lama masih menggunakan Blynk; **belum langsung kompatibel dengan API ini**. Sensor baru, kalibrasi gaya/sudut, firmware non-blocking, watchdog, dan pengujian robot fisik merupakan tahap integrasi berikutnya. Tidak ada firmware fisik yang dibuat atau diunggah oleh aplikasi ini.
 
@@ -96,7 +115,12 @@ Status perangkat dianggap offline setelah 15 detik tanpa telemetri. Perintah fis
 
 Ilustrasi robot bukan digital twin dan sudut yang ditampilkan merupakan **sudut perintah**, bukan pembacaan encoder. Siklus selesai belum membuktikan objek masuk wadah tanpa verifikasi tambahan. Diagnostik tidak mengukur persentase kesehatan servo atau menyimpulkan stall dari arus gabungan.
 
-Untuk akses ESP32 melalui LAN, konfigurasi `HOST=0.0.0.0` pada `.env`, gunakan IP LAN komputer untuk ESP32, dan izinkan port API pada firewall sesuai kebutuhan jaringan. Antarmuka web lokal tetap diakses melalui alamat localhost. Deployment ke domain publik, HTTPS, origin tambahan, dan pengelolaan akun lanjutan perlu konfigurasi terpisah.
+> **Catatan 9 Des 2026 — akses perangkat via LAN tidak lagi dipakai.** Instruksi lama
+> (`HOST=0.0.0.0`, ESP32 memakai IP LAN komputer) hanya berlaku bila alat dan server satu
+> jaringan. Kondisi aktual: server di rumah, alat di kampus → perangkat harus **dial keluar**
+> ke `wss://mqtt.<domain>:443`. Deployment domain publik, HTTPS, origin tambahan, dan
+> pengelolaan akun lanjutan wajib dikonfigurasi sebelum alat bisa diakses dari kampus
+> (lihat `docs/RENCANA-PERBAIKAN-WEB.md` Fase D & F).
 
 ## Pengujian
 
@@ -125,4 +149,16 @@ Font Google bersifat opsional; font sistem tetap dipakai bila komputer tidak ter
 
 The application pages now use English and provide Manual, PS4 controller, and Autonomous views. The login design is retained. See [Control and sorting architecture](docs/CONTROL-AND-SORTING.md) for the current two-ESP32 plan, blue/red/yellow sorting rules, unknown-box handling, and implementation boundaries.
 
-Manual commands and autonomous behavior work in simulation. PS4 input preview uses the browser Gamepad API and does not move the robot. Physical PS4 mappings await the existing firmware. Destination labels are planning references, not calibrated servo poses. See [ESP32 API](docs/ESP32-API.md) for the extended telemetry contract.
+Manual commands and autonomous behavior work in simulation. PS4 input preview uses the browser Gamepad API and does not move the robot. Physical PS4 mappings await the existing firmware. Destination labels are planning references, not calibrated servo poses. See [ESP32 API](docs/ESP32-API.md) for the extended telemetry contract (legacy HTTP).
+
+## Status dokumen
+
+| Dokumen | Status |
+|---|---|
+| **[PROGRESS.md](PROGRESS.md)** | **tracker kerja** — centang per fase, log keputusan |
+| `docs/RENCANA-ARSITEKTUR.md` | **rencana aktif** — MQTT, PostgreSQL, ESP-NOW, WAN |
+| `docs/RENCANA-PERBAIKAN-WEB.md` | **rencana aktif** — fase A–F refactor web |
+| `docs/CONTROL-AND-SORTING.md` | aturan sortir & topologi; sudah diperbarui (ESP1/ESP2) |
+| `docs/ESP32-API.md` | **warisan** HTTP polling; pemetaan ke kontrak MQTT di bagian akhir |
+| `docs/KETENTUAN.md` | pemetaan ketentuan UAS |
+| `docs/PROGRES-DAN-LANJUTAN.md` | log progres + pekerjaan lanjutan |

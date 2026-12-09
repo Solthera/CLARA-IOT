@@ -1,5 +1,19 @@
 # Kontrak integrasi ESP32 → CLARA
 
+> ## ⚠ STATUS DOKUMEN: WARISAN (arsitektur lama — satu LAN, HTTP polling)
+>
+> Dokumen ini ditulis ketika backend, database, dan ESP berada di **satu LAN** dan perangkat
+> menjangkau server lewat **HTTP polling**. Kondisi itu sudah tidak berlaku: server di rumah
+> (CGNAT), alat di kampus lewat hotspot HP, sehingga tidak ada inbound HTTP ke ESP maupun ke
+> server.
+>
+> **Kontrak pengganti: [RENCANA-ARSITEKTUR.md](RENCANA-ARSITEKTUR.md) §7** (topik MQTT,
+> QoS, retain) dan **§8** (perintah + state machine). Isi dokumen ini disimpan karena masih
+> berguna sebagai daftar parameter, satuan, dan aturan validasi yang **tetap berlaku** —
+> bukan sebagai kontrak transport.
+>
+> Ringkasan pemetaan: lihat bagian **"Pemetaan ke kontrak MQTT"** di akhir dokumen.
+
 ## Persiapan
 
 1. Jalankan backend. Gunakan IP LAN komputer sebagai base URL ESP32, misalnya `http://192.168.1.10:3001` (contoh, sesuaikan jaringan).
@@ -102,3 +116,46 @@ Durasi dalam detik (0–3600), status `completed` atau `failed`. `disposition` a
 ## Ruang lingkup implementasi perangkat
 
 API siap menerima integrasi, tetapi firmware, sensor fisik dan kalibrasi belum dibuat. Arus INA226 bersama tidak dapat mengidentifikasi servo macet secara pasti. Pemantauan daya sendiri tidak mencegah brownout: kapasitas sumber, jalur daya, kapasitor, batas arus, serta logika firmware harus diuji.
+
+---
+
+## Pemetaan ke kontrak MQTT
+
+Tabel ini memetakan setiap konsep di dokumen warisan ini ke kontrak baru
+(`RENCANA-ARSITEKTUR.md`). Endpoint HTTP lama **tidak akan** tersedia setelah refactor;
+yang dipertahankan adalah **isi dan aturannya**.
+
+| Warisan (HTTP) | Pengganti (MQTT / Postgres) | Catatan |
+|---|---|---|
+| `POST /api/device/telemetry` | `clara/esp2/telemetry` (QoS 0, tanpa retain) | hanya V/I/P + run id; rate 1 Hz |
+| `POST /api/device/telemetry` field `state` | `clara/esp2/status` (QoS 1, **retain**) | state machine + run + fw; LWT `offline` |
+| field `links.*` (sensorStation/espNow/ps4) | `clara/esp2/station` (retain) | boolean dihapus → objek status sebenarnya |
+| `GET /api/device/commands` (polling) | `clara/esp2/cmd` (QoS 1) | push, bukan poll; wajib ACK |
+| `POST /api/device/commands/:id/ack` | `clara/esp2/ack` `{rid, ok, msg}` | `id` → `rid` (UUID), timeout 30 s tetap |
+| dedupe berdasarkan `id` perintah | dedupe berdasarkan `rid` | perilaku sama: jangan ulang gerakan |
+| `POST /api/device/cycles` (tanpa ID) | `clara/esp2/event` → `sorting_events` | **sekarang punya `event_id` UNIQUE** |
+| `source: device / simulator / import` | `runs` + `simulator_mode` | impor historis tetap di `power_samples` dengan flag |
+| `measurements(device_id, sensor_id, value, unit, timestamp)` | `zone_readings` (RGB/IR/clear) + `power_samples` (V/I/P) | bukan satu tabel generik lagi |
+
+### Parameter dan satuan (tetap berlaku)
+
+| `sensor_id` lama | Satuan | Kolom baru |
+|---|---|---|
+| `red`, `green`, `blue` | kanal mentah | `zone_readings.r/g/b` (+`clear`) |
+| `presence` (0/1) | bool | `zone_readings.ir_triggered` |
+| `voltage` | V | `power_samples.voltage` |
+| `current` | A | `power_samples.current` |
+| `power` | W | `power_samples.power_w` |
+| `energy` | Wh | `runs.energy_wh` (diakumulasi per run) |
+| `grip_force` | N | **belum ada kolom** — butuh sensor + kalibrasi; jangan dikarang |
+
+### Aturan yang tetap dipertahankan
+
+1. Kirim hanya parameter yang benar-benar diukur; jangan kirim ADC mentah sebagai Newton.
+2. Timestamp live harus dekat dengan jam server — sekarang diperkuat: server menulis
+   `received_at`, dan jam ESP hanya dipakai sebagai `device_ts` relatif.
+3. Offline: dulu 15 s tanpa telemetri; sekarang retained `status` + LWT (lebih akurat).
+4. ACK hanya setelah tindakan dilaksanakan; duplikat ACK diterima tanpa membuat aktivitas baru.
+5. Perintah belum diakui dikirim ulang → firmware wajib idempoten (dulu `id`, sekarang `rid`).
+6. Kategori: `Merah/Kuning/Biru/Hijau/Hitam/Tidak dikenal/null` — mapping ke
+   `blue/red/yellow/unknown` dilakukan di backend, bukan di firmware.

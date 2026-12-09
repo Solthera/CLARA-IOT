@@ -2,6 +2,41 @@
 
 Dokumen ini disiapkan atas permintaan pengguna setelah proses pengembangan terhenti karena batas penggunaan model. Baca dokumen ini sebelum melanjutkan; jangan menganggap semua ide sudah diterapkan atau telah diuji dengan hardware.
 
+## Pembaruan 9 Desember 2026 — kondisi WAN, keputusan arsitektur, rencana perbaikan
+
+Tidak ada kode aplikasi yang diubah pada pembaruan ini; hanya dokumen.
+
+- **Kondisi lapangan berubah.** Server di rumah (farel-server), alat di kampus, internet kampus
+  lewat hotspot HP. Semua asumsi lama ("satu LAN", "ESP polling HTTP ke backend") tidak berlaku:
+  server di belakang CGNAT, ESP tidak punya IP publik, dan inbound HTTP mustahil dua arah.
+- **Keputusan arsitektur:** MQTT-over-WebSocket di port 443 lewat cloudflared (bukan 1883),
+  ESP2 sebagai satu-satunya uplink MQTT, ESP1 bicara ESP-NOW, PostgreSQL (bukan SQLite),
+  e-stop fisik + watchdog firmware, teleoperation realtime **tidak** dibuat.
+- **Rencana lengkap:** [RENCANA-ARSITEKTUR.md](RENCANA-ARSITEKTUR.md) — topologi, skema
+  Postgres (DDL), kontrak MQTT + ACL, state machine, struct ESP-NOW, risiko lapangan,
+  urutan kerja 6 fase.
+- **Rencana perbaikan web:** [RENCANA-PERBAIKAN-WEB.md](RENCANA-PERBAIKAN-WEB.md) — inventaris
+  kode yang ada (14 route, 25 endpoint, 2.934 baris TS), apa yang dipertahankan, fase A–F
+  beserta bukti selesai, definisi selesai untuk laporan.
+- **Audit kode — tiga hal menghalangi deploy publik:**
+  1. origin allowlist hardcoded di `server/index.mjs:26-30` → POST dari domain publik 403;
+  2. cookie sesi `sameSite:'strict'` tanpa `secure` (`server/index.mjs:75`) → sesi tidak jalan
+     lintas origin / di HTTPS;
+  3. password default admin **ditampilkan di UI login** (`src/main.tsx:484,487`) → kredensial publik.
+- **Penomoran ESP diseragamkan** di semua dokumen: **ESP1 = sensor station**, **ESP2 = robot +
+  gateway**. Dokumen lama memakai "ESP32 · 02 = station", "ESP32 · 01 = robot" (terbalik).
+- **Hosting:** Cloudflare Pages / Vercel hanya statis. Default tetap **satu origin** (Express
+  menyajikan `dist/`) karena menghilangkan masalah CORS dan cookie sepenuhnya. Pages hanya
+  dipakai kalau memang diwajibkan, dan harus lewat proxy Function.
+- **Database:** PostgreSQL dipilih meski SQLite cukup secara volume, alasan utamanya writer
+  contention (`node:sqlite` menyerialkan; batch insert + polling dashboard → `SQLITE_BUSY`)
+  dan kebutuhan query laporan. Data simulasi lama tidak dimigrasi.
+- **Terverifikasi di server:** Node v22.23.2 (README menyebut 24 — perlu dikoreksi),
+  Docker 29.1.3, RAM 6.7 GB (available ~3.9 GB), disk sisa 79 GB, tidak ada listener 5432.
+  `node:sqlite` berjalan tanpa flag di v22.23.2, dengan `ExperimentalWarning`.
+- SuiteCRM/mariadb container lama dihapus (instalasi kosong, 0 account/contact/lead); config
+  diarsipkan ke `~/backups/suitecrm-20261209/`.
+
 ## Pembaruan 29 November 2026 — minimalist workspace
 
 - Workspace: empat kartu aplikasi, identitas project satu baris, ringkasan robot + tiga parameter monitoring, dan tautan indikator peringatan. Panel profil serta ringkasan statistik berulang dihapus. Akun tersedia lewat nama pengguna di header.
