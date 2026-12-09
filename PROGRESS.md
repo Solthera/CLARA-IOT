@@ -17,7 +17,7 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 | Area | Status | Catatan |
 |---|---|---|
 | Dokumen & rencana | `[x]` | arsitektur, perbaikan web, ketentuan, kontrol-sortir direvisi |
-| **Fase 0 — spike WAN** | `[x]` | **LULUS 9 Des 2026**: wss lewat CF Tunnel tembus, dua arah, ACL benar |
+| **Fase 0 — spike WAN** | `[x]` | **LULUS**: wss lewat CF Tunnel tembus dari server, browser, dan jaringan luar |
 | Blocker deploy publik (3 hal) | `[ ]` | **belum disentuh** — origin, cookie, kredensial di UI |
 | Database (Postgres) | `[ ]` | masih SQLite `node:sqlite` |
 | Transport perangkat (MQTT) | `[ ]` | backend belum punya klien MQTT; broker + tunnel sudah siap |
@@ -26,7 +26,7 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 | Firmware ESP2 (robot+gateway) | `[ ]` | belum ada kode |
 | Web — halaman & fitur | `[x]` | 14 route jalan di atas simulator |
 | Web — control page | `[ ]` | masih mode Manual per-joint (teleoperation) |
-| Uji WAN dari kampus | `[ ]` | belum — baru dari server & browser, belum hotspot HP |
+| Uji WAN dari kampus | `[x]` | **LULUS 9 Des 18:58** — wss dari luar rumah, auth+SUBACK OK |
 
 Angka yang relevan (diukur 9 Des 2026 di farel-server):
 
@@ -60,11 +60,17 @@ Sudah selesai (9 Des 2026):
 
 Masih belum:
 
-- [ ] Uji dari **hotspot HP di kampus** — DITUNDA (9 Des 2026), bukan gagal.
-      Alasan: belum dijalankan. Jalur wss sudah terbukti dari server + browser sungguhan,
-      jadi ini uji lapangan jaringan seluler, bukan verifikasi arsitektur.
-      Kredensial sudah ada di `deploy/mqtt/.secrets.txt` (tidak perlu setup akun baru);
-      `esp2` adalah username broker, bukan perangkat keras.
+- [x] **Uji lapangan dari luar rumah — BERHASIL (9 Des 2026, 18:58 WIB).**
+      Log klien: `connect wss://mqtt.farelfirdaus.site sebagai esp2` →
+      `CONNECTED (protokol: mqtt)` → `subscribe "clara/#" qos 1 → OK`.
+      Artinya TLS + WebSocket upgrade + AUTH + SUBACK semuanya tembus dari jaringan luar.
+
+      **Catatan penting (jangan salah tafsir):** `subscribe clara/# → OK` **bukan** bukti
+      esp2 bisa membaca semua topik. Mosquitto mengembalikan SUBACK sukses karena sebagian
+      wildcard diizinkan (`clara/esp2/cmd`), lalu **menyaring pesan per topik saat dikirim**.
+      Dibuktikan langsung: esp2 subscribe `clara/#`, lalu backend publish ke dua topik —
+      hanya `clara/esp2/cmd` yang diterima, `clara/esp2/event` tidak. ACL bekerja.
+      Untuk membuktikan jalur naik (esp2→backend), lihat `wan-verify.mjs` (sudah lulus).
 - [ ] Domain `clara.` dan `api.` (belum dibuat; baru `mqtt.`)
 
 Langkah: **[deploy/mqtt/README.md](deploy/mqtt/README.md)**
