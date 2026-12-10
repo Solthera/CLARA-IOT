@@ -1,24 +1,34 @@
 // ═══════════════════════════════════════════════════════════════════════════
-//  TES RC522 v3 — baca mentah, dua kecepatan SPI
+//  TES RC522 v5 — sapu gain + statistik error
 //
-//  Kenapa v3 ada: v2 melaporkan REQA=ERR1/ERR2, BUKAN TIMEOUT.
-//     ERR1 = STATUS_ERROR      (respons diterima, tapi bukan frame 16-bit yang sah)
-//     ERR2 = STATUS_COLLISION  (bit collision terdeteksi saat menerima)
-//  Artinya kartu MENJAWAB, tetapi datanya rusak. Itu diagnosis berbeda dari
-//  "tidak ada jawaban", dan obatnya juga berbeda.
+//  KENAPA v5 ADA
+//  -------------
+//  v3/v4 mengakses register sendiri dan MELEWATKAN init analog penting:
+//  TxASKReg=0x40 (paksa 100% ASK), ModeReg=0x3D, TxMode/RxMode, ModWidthReg,
+//  dan timer (TModeReg/TPrescaler/TReload). Tanpa itu modulasi TX tidak standar,
+//  jadi hasil REQA-nya tidak bisa dibandingkan dengan library.
 //
-//  v2 juga punya cacat: ErrorReg dibaca SETELAH PICC_IsNewCardPresent, dan
-//  fungsi itu membersihkan flag error. Karena itu ErrReg selalu 00 dan tidak
-//  memberi informasi apa pun. v3 membaca register langsung tanpa library,
-//  sehingga ErrorReg, CollReg, dan isi FIFO terlihat apa adanya.
+//  v5 memakai LIBRARY untuk semuanya: init, transceive, dan baca register lewat
+//  method publik. Tidak ada alamat register yang bisa salah lagi.
 //
-//  Dua kecepatan SPI diuji dalam satu jalankan: 1 MHz lalu 4 MHz.
-//  Klon (0xB2) + kabel jumper panjang sering gagal di 4 MHz.
+//  BUKTI YANG SUDAH KUAT (dari v2, yang juga memakai library dengan init benar):
+//    REQA mengembalikan STATUS_ERROR dan STATUS_COLLISION bergantian.
+//    Di sumber library:
+//      STATUS_ERROR      <- ErrorReg & 0x13 (BufferOvfl | ParityErr | ProtocolErr)
+//      STATUS_COLLISION   <- ErrorReg & 0x08 (CollErr)
+//    Keduanya HANYA bisa terjadi setelah ada data masuk. Jadi kartu MENJAWAB,
+//    tetapi frame-nya rusak.
+//
+//  v5 mengukur pada tingkat gain berapa frame itu menjadi bersih.
+//  Gain tinggi (48 dB) bisa membuat receiver JENUH kalau kartu menempel < 5 mm —
+//  itu sendiri salah satu penyebab frame rusak. Jadi gain disapu, bukan dipaku.
 //
 //  Pin: SS 5 · SCK 18 · MISO 19 · MOSI 23 · RST 13
+//  Serial Monitor 115200. Tempel kartu, tahan, jangan dipegang-pegang.
 // ═══════════════════════════════════════════════════════════════════════════
 
 #include <SPI.h>
+#include <MFRC522.h>
 
 #define PIN_SS   5
 #define PIN_SCK  18
@@ -26,184 +36,175 @@
 #define PIN_MOSI 23
 #define PIN_RST  13
 
-// Alamat register MFRC522 — pakai nilai MENTAH dari datasheet (0x01, 0x04, …).
-// Pergeseran ke format SPI dilakukan SEKALI di regRead/regWrite.
-//
-// Peringatan: versi pertama file ini menulis (0x01 << 1) di sini LALU menggeser
-// lagi di regRead, sehingga setiap akses menuju alamat yang salah. Gejalanya:
-// VersionReg terbaca 0x00 ("20/20 baca gagal") dan FIFO berisi sampah berulang.
-// Jangan menambahkan << 1 di sini.
-#define REG_COMMAND     0x01
-#define REG_COM_IRQ     0x04
-#define REG_ERROR       0x06
-#define REG_STATUS2     0x08
-#define REG_FIFO_DATA   0x09
-#define REG_FIFO_LEVEL  0x0A
-#define REG_CONTROL     0x0C
-#define REG_BIT_FRAMING 0x0D
-#define REG_COLL        0x0E
-#define REG_TX_CONTROL  0x14
-#define REG_RF_CFG      0x26
-#define REG_VERSION     0x37
+MFRC522 rfid(PIN_SS, PIN_RST);
 
-#define CMD_IDLE        0x00
-#define CMD_TRANSCEIVE  0x0C
-#define PICC_REQA       0x26
-#define PICC_WUPA       0x52
-
-// Struk ini HARUS dideklarasikan sebelum fungsi pertama. Arduino IDE
-// menyalin prototipe fungsi ke bagian atas file, jadi tipe yang dipakai di
-// parameter harus sudah dikenal saat itu — kalau tidak: "does not name a type".
-struct HasilReqA {
-  byte errReg;
-  byte collReg;
-  byte fifoLevel;
-  byte irq;
-  byte bytes[8];
+// Dideklarasikan sebelum fungsi pertama: Arduino IDE menyalin prototipe
+// fungsi ke atas file, jadi tipe parameter harus sudah dikenal.
+struct Stat {
+  int ok = 0;
+  int timeout = 0;
+  int proto = 0;   // ProtocolErr / ParityErr / BufferOvfl
+  int coll = 0;    // CollErr
+  int lain = 0;
+  byte atqa0 = 0;
+  byte atqa1 = 0;
 };
 
-static uint32_t spiSpeed = 1000000;
-
-static void regWrite(byte reg, byte val) {
-  SPI.beginTransaction(SPISettings(spiSpeed, MSBFIRST, SPI_MODE0));
-  digitalWrite(PIN_SS, LOW);
-  SPI.transfer((reg << 1) & 0x7E);
-  SPI.transfer(val);
-  digitalWrite(PIN_SS, HIGH);
-  SPI.endTransaction();
-}
-
-static byte regRead(byte reg) {
-  SPI.beginTransaction(SPISettings(spiSpeed, MSBFIRST, SPI_MODE0));
-  digitalWrite(PIN_SS, LOW);
-  SPI.transfer(((reg << 1) & 0x7E) | 0x80);
-  const byte v = SPI.transfer(0x00);
-  digitalWrite(PIN_SS, HIGH);
-  SPI.endTransaction();
-  return v;
-}
-
-static void regSetBits(byte reg, byte mask) { regWrite(reg, regRead(reg) | mask); }
-
-static void pcdReset() {
-  regWrite(REG_COMMAND, 0x0F); // SoftReset
-  delay(50);
-}
-
-static void antennaOn() {
-  if (!(regRead(REG_TX_CONTROL) & 0x03)) regSetBits(REG_TX_CONTROL, 0x03);
-}
-
-// REQA mentah: kirim frame 7-bit, tunggu, laporkan apa adanya.
-static HasilReqA reqaMentah(byte cmd) {
-  HasilReqA h = {};
-
-  regWrite(REG_COMMAND, CMD_IDLE);
-  regWrite(REG_COM_IRQ, 0x7F);      // bersihkan flag interrupt
-  regWrite(REG_FIFO_LEVEL, 0x80);   // kosongkan FIFO
-  regWrite(REG_FIFO_DATA, cmd);
-  regWrite(REG_COMMAND, CMD_TRANSCEIVE);
-  regWrite(REG_BIT_FRAMING, 0x87);  // StartSend + TxLastBits=7
-
-  for (int i = 0; i < 250; i++) {
-    h.irq = regRead(REG_COM_IRQ);
-    if (h.irq & 0x30) break;        // RxIRq / IdleIRq
-    if (h.irq & 0x01) break;        // TimerIRq
-    delayMicroseconds(100);
+static const char *namaVersi(byte v) {
+  switch (v) {
+    case 0x92: return "MFRC522 asli";
+    case 0x91: return "MFRC522 v1.0";
+    case 0x88: return "FM17522 (klon Fudan)";
+    case 0xB2: return "klon / chip lain";
+    case 0x00: return "tidak ada jawaban";
+    case 0xFF: return "MISO selalu HIGH";
+    default:   return "tidak dikenal";
   }
-
-  regWrite(REG_BIT_FRAMING, 0x00);
-
-  // Dibaca SEBELUM operasi lain: flag error mudah hilang.
-  h.errReg = regRead(REG_ERROR);
-  h.collReg = regRead(REG_COLL);
-  // FIFOLevelReg: bit 0-6 = jumlah byte, bit 7 = flag overflow.
-  // Tanpa mask, nilai 0x80 (overflow) terbaca sebagai "128 byte".
-  h.fifoLevel = regRead(REG_FIFO_LEVEL) & 0x7F;
-
-  for (byte i = 0; i < 8 && i < h.fifoLevel; i++) h.bytes[i] = regRead(REG_FIFO_DATA);
-  return h;
 }
 
-static void jelaskanError(byte e) {
-  if (!e) { Serial.print("(bersih)"); return; }
-  if (e & 0x80) Serial.print("TempErr ");
-  if (e & 0x40) Serial.print("BufferOvfl ");
-  if (e & 0x20) Serial.print("CollErr ");
-  if (e & 0x10) Serial.print("ProtocolErr ");
-  if (e & 0x08) Serial.print("ParityErr ");
-  if (e & 0x04) Serial.print("CRCErr ");
-  if (e & 0x02) Serial.print("WrColl ");
-}
+// 40 percobaan REQA pada gain tertentu, lalu ringkas hasilnya.
+static Stat ujiGain(byte gain, const char *namaGain) {
+  Stat s;
+  rfid.PCD_SetAntennaGain(gain);
 
-static void ujiKecepatan(uint32_t speed) {
-  spiSpeed = speed;
-  Serial.printf("\n-- SPI %lu kHz --\n", (unsigned long)(speed / 1000));
+  for (int i = 0; i < 40; i++) {
+    byte atqa[2] = {0, 0};
+    byte len = sizeof(atqa);
+    const MFRC522::StatusCode st = rfid.PICC_RequestA(atqa, &len);
 
-  int gagal = 0;
-  const byte v0 = regRead(REG_VERSION);
-  for (int i = 0; i < 20; i++) {
-    const byte v = regRead(REG_VERSION);
-    if (v == 0x00 || v == 0xFF || v != v0) gagal++;
-  }
-  Serial.printf("  VersionReg 0x%02X | %d/20 baca gagal\n", v0, gagal);
+    // ErrorReg dibaca langsung setelah transaksi: nilai ini milik transaksi
+    // yang baru saja selesai.
+    const byte err = rfid.PCD_ReadRegister(MFRC522::ErrorReg);
 
-  antennaOn();
-  regWrite(REG_RF_CFG, (regRead(REG_RF_CFG) & 0x8F) | 0x70); // RxGain 48 dB
-  Serial.printf("  TxControlReg 0x%02X | RFCfgReg 0x%02X\n",
-                regRead(REG_TX_CONTROL), regRead(REG_RF_CFG));
-
-  // REQA dan WUPA bergantian: WUPA membangunkan kartu yang sudah HALT.
-  const byte cmds[2] = {PICC_REQA, PICC_WUPA};
-  const char *nm[2] = {"REQA", "WUPA"};
-
-  for (int c = 0; c < 2; c++) {
-    const HasilReqA h = reqaMentah(cmds[c]);
-    Serial.printf("  %s: IRQ=0x%02X FIFO=%d Err=0x%02X ",
-                  nm[c], h.irq, h.fifoLevel, h.errReg);
-    jelaskanError(h.errReg);
-    if (h.fifoLevel) {
-      Serial.print(" data=");
-      for (byte i = 0; i < h.fifoLevel && i < 8; i++) Serial.printf("%02X ", h.bytes[i]);
+    if (st == MFRC522::STATUS_OK) {
+      s.ok++;
+      s.atqa0 = atqa[0];
+      s.atqa1 = atqa[1];
+    } else if (st == MFRC522::STATUS_TIMEOUT) {
+      s.timeout++;
+    } else if (err & 0x13) {          // BufferOvfl | ParityErr | ProtocolErr
+      s.proto++;
+    } else if (err & 0x08) {          // CollErr
+      s.coll++;
+    } else {
+      s.lain++;
     }
-    if (h.collReg & 0x3F) Serial.printf(" CollPos=%d", h.collReg & 0x3F);
-    Serial.println();
-    delay(300);
+    delay(20);
   }
+
+  Serial.printf("  gain %-5s : OK=%-3d timeout=%-3d frame-rusak=%-3d collision=%-3d lain=%-2d\n",
+                namaGain, s.ok, s.timeout, s.proto, s.coll, s.lain);
+  if (s.ok) Serial.printf("             ATQA terakhir = %02X%02X  <-- KARTU TERBACA\n",
+                          s.atqa1, s.atqa0);
+  return s;
 }
 
 void setup() {
   Serial.begin(115200);
   delay(1500);
   Serial.println();
-  Serial.println("═══ TES RC522 v3 — baca mentah ═══");
-
-  pinMode(PIN_SS, OUTPUT);
-  digitalWrite(PIN_SS, HIGH);
-  pinMode(PIN_RST, OUTPUT);
-  digitalWrite(PIN_RST, HIGH);
-  delay(50);
+  Serial.println("═══ TES RC522 v5 — sapu gain ═══");
+  Serial.println("tempel kartu dan TAHAN, jangan dipegang-pegang.\n");
 
   SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_SS);
+  delay(50);
 
-  pcdReset();
+  // Init resmi library: TxASKReg=0x40 (100% ASK), ModeReg=0x3D, timer, antena.
+  rfid.PCD_Init();
   delay(100);
-  Serial.printf("setelah reset, VersionReg = 0x%02X\n", regRead(REG_VERSION));
 
-  Serial.println("\n>>> TEMPEL dan TAHAN kartu di antena sekarang <<<");
-  delay(3000);
+  const byte ver = rfid.PCD_ReadRegister(MFRC522::VersionReg);
+  Serial.printf("VersionReg   : 0x%02X (%s)\n", ver, namaVersi(ver));
 
-  ujiKecepatan(1000000);
-  ujiKecepatan(4000000);
+  // Uji integritas jalur MISO: tulis pola bergantian ke register uji dan baca
+  // balik. VersionReg 0xB2 hanya berbeda SATU bit dari 0x92 yang benar (bit 5),
+  // jadi perlu dipastikan itu versi chip, bukan bit yang macet.
+  {
+    const byte asli = rfid.PCD_ReadRegister(MFRC522::ModWidthReg);
+    bool bagus = true;
+    for (byte pola : {0x55, 0xAA, 0x00, 0xFF}) {
+      rfid.PCD_WriteRegister(MFRC522::ModWidthReg, pola);
+      const byte balik = rfid.PCD_ReadRegister(MFRC522::ModWidthReg);
+      if (balik != pola) {
+        Serial.printf("  pola 0x%02X -> balik 0x%02X  (BEDA)\n", pola, balik);
+        bagus = false;
+      }
+    }
+    rfid.PCD_WriteRegister(MFRC522::ModWidthReg, asli);
+    Serial.printf("Uji jalur MISO: %s\n",
+                  bagus ? "LULUS (versi chip memang tidak standar)"
+                        : "GAGAL (bit macet di jalur data)");
+  }
 
-  Serial.println("\n═══ SELESAI — tekan EN untuk tes lagi ═══");
-  Serial.println("Cara baca:");
-  Serial.println("  FIFO=0 semua            : tidak ada respons (antena/kartu)");
-  Serial.println("  FIFO>0 + CollErr/Parity : kartu jawab, frame rusak");
-  Serial.println("  1MHz bagus, 4MHz gagal  : SPI terlalu cepat (kabel panjang)");
-  Serial.println("  data 04 00 / 44 00      : ATQA MIFARE = kartu benar 13.56MHz");
+  Serial.printf("TxControlReg : 0x%02X  (bit0-1 = driver antena nyala)\n",
+                rfid.PCD_ReadRegister(MFRC522::TxControlReg));
+  Serial.printf("TxASKReg     : 0x%02X  (harap 0x40 = 100%% ASK)\n",
+                rfid.PCD_ReadRegister(MFRC522::TxASKReg));
+  Serial.printf("RFCfgReg     : 0x%02X  (gain awal)\n\n",
+                rfid.PCD_ReadRegister(MFRC522::RFCfgReg));
+
+  // Gain disapu dari rendah ke tinggi. Kalau kartu menempel sangat dekat,
+  // gain tinggi bisa menjenuhkan receiver dan justru merusak frame.
+  Serial.println("Menguji 4 tingkat gain, 40 percobaan masing-masing:");
+  Serial.println("(butuh ~4 detik per gain)\n");
+
+  Stat r = {};
+  const struct { byte g; const char *n; } daftar[] = {
+    {MFRC522::RxGain_18dB, "18dB"},
+    {MFRC522::RxGain_33dB, "33dB"},
+    {MFRC522::RxGain_43dB, "43dB"},
+    {MFRC522::RxGain_48dB, "48dB"},
+  };
+  for (auto &d : daftar) {
+    Stat s = ujiGain(d.g, d.n);
+    r.ok += s.ok; r.timeout += s.timeout; r.proto += s.proto;
+    r.coll += s.coll; r.lain += s.lain;
+    if (s.ok && !r.atqa0) { r.atqa0 = s.atqa0; r.atqa1 = s.atqa1; }
+  }
+
+  // ── Baca UID kalau ada yang berhasil ─────────────────────────────────────
+  Serial.println();
+  if (r.ok) {
+    rfid.PCD_SetAntennaGain(MFRC522::RxGain_33dB);
+    if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
+      String uid = "";
+      for (byte i = 0; i < rfid.uid.size; i++) {
+        if (i) uid += ":";
+        if (rfid.uid.uidByte[i] < 0x10) uid += "0";
+        uid += String(rfid.uid.uidByte[i], HEX);
+      }
+      uid.toUpperCase();
+      Serial.printf("UID = %s\n", uid.c_str());
+      Serial.printf("Tipe = %s\n",
+                    rfid.PICC_GetTypeName(rfid.PICC_GetType(rfid.uid.sak)));
+      rfid.PICC_HaltA();
+      rfid.PCD_StopCrypto1();
+    }
+  }
+
+  // ── Kesimpulan ───────────────────────────────────────────────────────────
+  Serial.println("\n═══ KESIMPULAN ═══");
+  if (r.ok > 0) {
+    Serial.println("Kartu TERBACA. Catat gain mana yang berhasil di atas —");
+    Serial.println("gain itulah yang akan dipakai di firmware utama.");
+  } else if (r.proto + r.coll > 0) {
+    Serial.println("Kartu MENJAWAB tetapi frame selalu rusak. Urutan perbaikan:");
+    Serial.println("  1. Jauhkan sedikit kartu (5-15 mm). Menempel sekali bisa");
+    Serial.println("     menjenuhkan receiver sehingga frame rusak.");
+    Serial.println("  2. Tambah kapasitor 100uF elektrolit + 100nF keramik");
+    Serial.println("     langsung di pin 3.3V dan GND modul RC522.");
+    Serial.println("  3. Catu RC522 dari sumber 3.3V terpisah, jangan numpang");
+    Serial.println("     regulator DevKit.");
+    Serial.println("  4. Jangan taruh antena di atas logam / breadboard berlogam.");
+  } else if (r.timeout > 0) {
+    Serial.println("Tidak ada respons sama sekali (timeout).");
+    Serial.println("  Periksa: kartu 13.56 MHz? antena tersambung? 3.3V cukup?");
+  } else {
+    Serial.println("Tidak bisa disimpulkan, coba ulang dengan kartu lain.");
+  }
+  Serial.println("\nTekan EN untuk mengulang.");
 }
 
 void loop() {
-  delay(5000);
+  delay(3000);
 }
