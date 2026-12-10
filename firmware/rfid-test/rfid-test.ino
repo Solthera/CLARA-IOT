@@ -26,17 +26,25 @@
 #define PIN_MOSI 23
 #define PIN_RST  13
 
-// Alamat register MFRC522 (sudah digeser 1 bit, seperti library)
-#define REG_COMMAND     (0x01 << 1)
-#define REG_COM_IRQ     (0x04 << 1)
-#define REG_ERROR       (0x06 << 1)
-#define REG_FIFO_DATA   (0x09 << 1)
-#define REG_FIFO_LEVEL  (0x0A << 1)
-#define REG_BIT_FRAMING (0x0D << 1)
-#define REG_COLL        (0x0E << 1)
-#define REG_TX_CONTROL  (0x14 << 1)
-#define REG_RF_CFG      (0x26 << 1)
-#define REG_VERSION     (0x37 << 1)
+// Alamat register MFRC522 — pakai nilai MENTAH dari datasheet (0x01, 0x04, …).
+// Pergeseran ke format SPI dilakukan SEKALI di regRead/regWrite.
+//
+// Peringatan: versi pertama file ini menulis (0x01 << 1) di sini LALU menggeser
+// lagi di regRead, sehingga setiap akses menuju alamat yang salah. Gejalanya:
+// VersionReg terbaca 0x00 ("20/20 baca gagal") dan FIFO berisi sampah berulang.
+// Jangan menambahkan << 1 di sini.
+#define REG_COMMAND     0x01
+#define REG_COM_IRQ     0x04
+#define REG_ERROR       0x06
+#define REG_STATUS2     0x08
+#define REG_FIFO_DATA   0x09
+#define REG_FIFO_LEVEL  0x0A
+#define REG_CONTROL     0x0C
+#define REG_BIT_FRAMING 0x0D
+#define REG_COLL        0x0E
+#define REG_TX_CONTROL  0x14
+#define REG_RF_CFG      0x26
+#define REG_VERSION     0x37
 
 #define CMD_IDLE        0x00
 #define CMD_TRANSCEIVE  0x0C
@@ -109,7 +117,9 @@ static HasilReqA reqaMentah(byte cmd) {
   // Dibaca SEBELUM operasi lain: flag error mudah hilang.
   h.errReg = regRead(REG_ERROR);
   h.collReg = regRead(REG_COLL);
-  h.fifoLevel = regRead(REG_FIFO_LEVEL);
+  // FIFOLevelReg: bit 0-6 = jumlah byte, bit 7 = flag overflow.
+  // Tanpa mask, nilai 0x80 (overflow) terbaca sebagai "128 byte".
+  h.fifoLevel = regRead(REG_FIFO_LEVEL) & 0x7F;
 
   for (byte i = 0; i < 8 && i < h.fifoLevel; i++) h.bytes[i] = regRead(REG_FIFO_DATA);
   return h;
