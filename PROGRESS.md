@@ -156,15 +156,30 @@ Bukti selesai: `mosquitto_pub` event palsu → masuk DB + tampil di dashboard;
 - [x] `server/mqtt/client.mjs`: satu koneksi, reconnect backoff eksponensial, keepalive 30 s
 - [ ] `server/mqtt/collector.mjs`: subscribe `clara/+/event|telemetry|status|ack`,
       buffer, flush 1 s / 500 baris, `ON CONFLICT (event_id) DO NOTHING`
-- [ ] `server/mqtt/commands.mjs`: `rid` lifecycle, timeout 30 s
-- [ ] `POST /api/commands` → INSERT `commands` + publish `clara/esp2/cmd`
+      → **belum dibuat**. Telemetri ESP1 & RFID sudah punya collector sendiri
+      (`station.mjs`, `rfid.mjs`). Yang belum: event/siklus ESP2 dan buffering.
+- [x] `server/mqtt/commands.mjs`: lifecycle `pending→dispatched→completed|failed`,
+      ACK dari `clara/esp2/ack`, validasi status perangkat, idempoten
+      → timeout 30 s tetap ditangani `tick()` di `server/index.mjs`
+- [x] `POST /api/commands` → INSERT `commands` + publish `clara/esp2/cmd`
+      (migrasi 006: kolom `transport`; tanpa itu perintah terkirim dua kali)
 - [x] `server/mqtt/rfid.mjs`: collector tap RFID + balasan `clara/esp1/rfid/result`
 - [x] Tabel `rfid_cards` + `rfid_taps` (migrasi 004), dedupe `(device_id, rid)`
 - [x] Endpoint `/api/rfid/cards` (GET/POST/PATCH/DELETE) + `/api/rfid/taps`
 - [x] User broker `esp1` + ACL (7/7 tes isolasi lulus)
-- [ ] `/api/health` melaporkan `mqtt` ✓ (sudah) — tambah `queue` saat perintah nyata
-- [ ] `GET /api/dashboard` baca state dari **retained** `clara/esp2/status`
-- [ ] `/api/health` melaporkan `{db, mqtt, queue}`
+- [x] `/api/health` melaporkan `{ok, database, mqtt, queue}`
+- [x] `GET /api/dashboard` memakai state dari retained `clara/esp2/status`
+      → `handleStatus()` mengisi `states.device` (mode/running/phase/angles/lastSeen)
+
+Bukti terakhir (10 Des): `deploy/mqtt/test/command-e2e.mjs` **16/16 lulus**
+dengan `mosquitto_sub`/`mosquitto_pub` berperan sebagai ESP2 — perintah terbukti
+keluar ke `clara/esp2/cmd` dengan id & payload yang cocok, ACK menutup lifecycle,
+ACK ganda idempoten, perintah kedua ditolak 409 selama yang pertama menggantung.
+`npm test` **59/59**.
+
+Belum bisa dibuktikan tanpa hardware: apakah ESP2 nyata benar-benar mengeksekusi
+perintah yang diterimanya. Jalur sampai ke broker sudah terbukti; eksekusi di
+sisi robot belum.
 
 ---
 
