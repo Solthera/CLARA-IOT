@@ -5,7 +5,10 @@ import { number, post, time } from './api';
 import type { Dashboard, SortingPlan, User } from './types';
 import { colorName, phaseName } from './words';
 import { Disclosure } from './disclosure';
+import { CommandLifecycle, StageBadge, stageOf } from './command-lifecycle';
+import { useNow } from './use-now';
 import './robot.css';
+import './command-lifecycle.css';
 
 type Props = {
   data: Dashboard; user: User; busy: boolean;
@@ -75,7 +78,21 @@ export function RobotControls(props: Props) {
   const [params, setParams] = useSearchParams();
   const selected = params.get('mode');
   const tab = modes.some(m => m.id === selected) ? selected as Mode : data.state.mode;
-  const locked = busy || pending(data) || !data.online || user.role !== 'admin';
+  const nowMs = useNow();
+
+  // Perintah yang belum final. Dipakai untuk menjelaskan keadaan DAN untuk
+  // menahan perintah berikutnya — tapi TIDAK untuk menahan Stop.
+  const inFlight = data.commands.find(c => ['queued', 'sent'].includes(stageOf(c)));
+  const waiting = !!inFlight;
+  const locked = busy || waiting || !data.online || user.role !== 'admin';
+
+  // Stop hanya butuh: bukan viewer, tidak sedang mengirim, perangkat online.
+  // Penjagaan antrean sengaja TIDAK dipakai di sini: kalau ESP2 tidak pernah
+  // mengirim ACK, tombol Stop akan mati 30 detik justru saat robot bergerak.
+  // Backend kini mengizinkan stop kapan pun dan menandai perintah yang
+  // digantikannya sebagai 'superseded'.
+  const stopLocked = busy || !data.online || user.role !== 'admin';
+
   const active = tab === data.state.mode;
   function tabKey(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
     const next = event.key === 'ArrowRight' ? (index + 1) % modes.length : event.key === 'ArrowLeft' ? (index + modes.length - 1) % modes.length : event.key === 'Home' ? 0 : event.key === 'End' ? modes.length - 1 : null;
@@ -84,16 +101,17 @@ export function RobotControls(props: Props) {
     document.getElementById(`tab-${modes[next].id}`)?.focus();
   }
   return <>
-    <div className="page-heading"><h1>Robot controls</h1><button className="button danger" disabled={locked} onClick={() => send('stop')}><Square size={15}/>Stop robot</button></div>
+    <div className="page-heading"><h1>Robot controls</h1><button className="button danger" disabled={stopLocked} onClick={() => send('stop')}><Square size={15}/>Stop robot</button></div>
     <div className="control-tabs" role="tablist" aria-label="Control modes">{modes.map((m,index) => <button type="button" role="tab" tabIndex={tab === m.id ? 0 : -1} aria-selected={tab === m.id} aria-controls={`mode-${m.id}`} id={`tab-${m.id}`} key={m.id} onKeyDown={e => tabKey(e,index)} onClick={() => setParams({ mode: m.id })}><m.icon size={20}/>{m.name}{data.state.mode === m.id && <span className="active-mode-dot" aria-label="Active mode"/>}</button>)}</div>
-    <div className="control-status"><span className="status-label"><i/>{phaseName(data.state.phase)}</span><span>Active mode: <strong>{modeName(data.state.mode)}</strong></span>{!active && <button className="button primary" disabled={locked || data.state.running || (tab === 'gamepad' && data.source === 'device' && !data.links.gamepadSupported)} onClick={() => send('mode', { mode: tab })}>Activate {modeName(tab)}<ArrowRight size={15}/></button>}{pending(data) && <span role="status">Waiting for acknowledgement…</span>}</div>
+    <div className="control-status"><span className="status-label"><i/>{phaseName(data.state.phase)}</span><span>Active mode: <strong>{modeName(data.state.mode)}</strong></span>{!active && <button className="button primary" disabled={locked || data.state.running || (tab === 'gamepad' && data.source === 'device' && !data.links.gamepadSupported)} onClick={() => send('mode', { mode: tab })}>Activate {modeName(tab)}<ArrowRight size={15}/></button>}</div>
+    {inFlight && <CommandLifecycle command={inFlight} nowMs={nowMs}/>}
     {user.role !== 'admin' && <div className="alert">Viewer access. Robot controls are available to administrators.</div>}
     <div role="tabpanel" id={`mode-${tab}`} aria-labelledby={`tab-${tab}`}>
       {tab === 'manual' && <Manual {...props} disabled={locked || !active || data.state.running}/>}
       {tab === 'gamepad' && <Controller data={data}/>}
       {tab === 'auto' && <Autonomous {...props} disabled={locked || !active}/>}
     </div>
-    <details className="command-history"><summary>Command history <span>{data.commands.length}</span></summary><div className="table-wrap"><table><thead><tr><th>Time</th><th>Command</th><th>Operator</th><th>Status</th></tr></thead><tbody>{data.commands.map(c => <tr key={c.id}><td>{time(c.timestamp)}</td><td>#{c.id} · {c.type}</td><td>{c.username}</td><td>{c.status}</td></tr>)}</tbody></table>{!data.commands.length && <div className="empty">No commands yet.</div>}</div></details>
+    <details className="command-history"><summary>Command history <span>{data.commands.length}</span></summary><div className="table-wrap"><table><thead><tr><th>Time</th><th>Command</th><th>Operator</th><th>Status</th><th>Detail</th></tr></thead><tbody>{data.commands.map(c => <tr key={c.id}><td>{time(c.timestamp)}</td><td>#{c.id} · {c.type}{c.transport && <span className="small-chip">{c.transport === 'mqtt' ? ' MQTT' : ' HTTP'}</span>}</td><td>{c.username}</td><td><StageBadge command={c}/></td><td>{c.message || '—'}</td></tr>)}</tbody></table>{!data.commands.length && <div className="empty">No commands yet.</div>}</div></details>
   </>;
 }
 

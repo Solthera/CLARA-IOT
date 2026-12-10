@@ -574,7 +574,24 @@ app.post('/api/commands', user, admin, wrap(async (req, res) => {
     return res.status(409).json({ error: 'ESP32 offline. Command not sent.' });
   const pending = await scalar(pool,
     "SELECT id FROM commands WHERE source = $1 AND status IN ('pending','dispatched') LIMIT 1", [source]);
-  if (pending) return res.status(409).json({ error: 'Wait for the previous command to complete' });
+
+  // STOP SELALU DIIZINKAN.
+  //
+  // Versi sebelumnya menolak SEMUA perintah selama ada yang menggantung —
+  // termasuk stop. Akibatnya, kalau ESP2 tidak pernah mengirim ACK, tombol
+  // Stop mati selama 30 detik (sampai timeout) justru saat robot sedang
+  // bergerak. Penjagaan antrean itu untuk mencegah perintah saling bertabrakan,
+  // bukan untuk mencegah berhenti.
+  //
+  // Perintah yang tertimpa ditandai 'superseded', bukan 'failed': ia tidak
+  // gagal, ia digantikan. Bedanya penting saat membaca riwayat.
+  if (pending && type !== 'stop')
+    return res.status(409).json({ error: 'Wait for the previous command to complete' });
+  if (pending && type === 'stop')
+    await query(pool,
+      `UPDATE commands SET status = 'superseded', updated_at = now(),
+              message = 'Digantikan oleh perintah Stop'
+        WHERE source = $1 AND status IN ('pending','dispatched')`, [source]);
 
   const row = await one(pool,
     `INSERT INTO commands (timestamp, updated_at, source, user_id, type, payload, status, message)

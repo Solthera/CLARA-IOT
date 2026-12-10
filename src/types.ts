@@ -4,7 +4,7 @@ export type Point = { timestamp: string; value: number };
 export type Metric = { label: string; unit: string; sensor: string };
 export type Stats = { count: number; average: number | null; minimum: number | null; maximum: number | null; first: string | null; last: string | null };
 export type History = { metric: string; metricInfo: Metric; source: Source; days: number; since: string; until: string; stats: Stats; points: Point[]; aggregation: string };
-export type Command = { id: number; timestamp: string; type: string; payload: string; username: string; status: string; message: string };
+export type Command = { id: number; timestamp: string; type: string; payload: string; username: string; status: string; message: string; transport?: 'mqtt' | 'http' | null };
 export type Dashboard = {
   source: 'simulator' | 'device'; online: boolean; serverTime: string;
   state: { mode: 'manual' | 'auto' | 'gamepad'; running: boolean; phase: string; category: string | null; angles: (number | null)[]; lastSeen: string | null };

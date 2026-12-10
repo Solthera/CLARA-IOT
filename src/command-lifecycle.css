@@ -1,0 +1,60 @@
+/* ── Indikator lifecycle perintah ──────────────────────────────────────────
+   Fase C: pengguna harus bisa membedakan "menunggu" dari "macet".
+   Tiga bagian: kepala (tahap + transport), jalur tahap, dan satu kalimat
+   penjelasan yang menyebut sisa waktu sebelum backend menyerah. */
+
+.command-lifecycle {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 16px 18px;
+  margin-bottom: 20px;
+}
+.command-lifecycle.urgent { border-color: var(--warning); }
+
+.lifecycle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.lifecycle-head .small-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.lifecycle-head code { color: var(--secondary); margin-right: 4px; }
+
+/* Jalur tahap: Queued → Sent → Confirmed.
+   Sengaja memakai teks, bukan hanya warna: warna saja tidak terbaca oleh
+   pengguna dengan buta warna, dan ini informasi operasional yang penting. */
+.lifecycle-track {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.lifecycle-track span {
+  font-size: 11px;
+  color: var(--secondary);
+  padding-top: 9px;
+  border-top: 2px solid var(--line);
+  transition: border-color .18s, color .18s;
+}
+.lifecycle-track span.on { border-color: var(--accent); color: var(--text); }
+.lifecycle-track span.done { border-color: var(--accent); color: var(--accent); }
+
+.lifecycle-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--secondary);
+  line-height: 1.7;
+}
+.command-lifecycle.urgent .lifecycle-note { color: var(--warning); }
+
+@media (max-width: 600px) {
+  .lifecycle-track span { font-size: 10px; }
+  .lifecycle-head { gap: 8px; }
+}
