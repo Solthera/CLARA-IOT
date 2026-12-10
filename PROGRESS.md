@@ -188,10 +188,35 @@ sisi robot belum.
 Bukti selesai: matikan broker → tombol memberi `failed`/`timeout`, bukan "berhasil".
 
 - [ ] Panel Supervisor: Arm / Start / Pause / Stop / Home / Mode
-- [ ] Tombol disable sesuai state (`ARMED`→start, `RUNNING`→pause/stop)
-- [ ] Indikator `pending→dispatched→failed` per perintah dari tabel `commands`
+      → **Arm / Pause / Home TIDAK dikerjakan**. Backend hanya mengenal
+      `start | stop | mode | servo | diagnostic` (lihat `validateCommand`).
+      Menambah tombol untuk perintah yang tidak ada di domain berarti
+      membuat klaim baru tanpa firmware — persis yang ingin dihapus Fase C.
+      Yang ada sekarang: Start, Stop, dan pemilihan Mode.
+- [x] Tombol disable sesuai state — Stop terpisah dari penjagaan antrean
+      (lihat catatan keselamatan di bawah)
+- [x] Indikator `pending→dispatched→failed` per perintah dari tabel `commands`
+      → `src/command-lifecycle.tsx`: tahap + transport (MQTT/HTTP) + hitung
+      mundur 30 detik. Status `superseded` ditampilkan apa adanya, bukan
+      dilipat jadi "failed"
 - [ ] Joint control dipindah ke mode `calibrate` (perintah inkremental, bukan joystick)
-- [ ] Hapus klaim tanpa firmware: PS4 mapping, digital twin, sudut terukur
+      → **belum**. Butuh mode `calibrate` di domain + firmware. Joint control
+      sekarang tetap di mode `manual` dengan label jujur ("Displayed angles are
+      commands, not measured positions").
+- [x] Hapus klaim tanpa firmware: PS4 mapping, digital twin, sudut terukur
+      → `function Controls` (157 baris, versi lama) dihapus; label yang
+      tersisa sudah menyatakan "Firmware mapping pending" dan "angles are
+      commands, not measured positions"
+
+### Keselamatan: Stop tidak boleh terkunci
+
+Ditemukan saat mengerjakan Fase C. `POST /api/commands` menolak SEMUA perintah
+selama ada yang menggantung — termasuk `stop`. Kalau ESP2 tidak pernah mengirim
+ACK, tombol Stop mati 30 detik (sampai timeout) justru saat robot bergerak.
+Penjagaan antrean itu untuk mencegah perintah bertabrakan, bukan mencegah
+berhenti. Sekarang `stop` selalu diterima, dan perintah yang tertimpa ditandai
+`superseded` — bukan `failed`, karena ia tidak gagal melainkan digantikan.
+Diuji `deploy/mqtt/test/stop-safety.mjs` (8/8).
 
 Butuh keputusan dulu (rencana web §5):
 
