@@ -22,6 +22,7 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 | Database (Postgres) | `[x]` | **SELESAI** — Postgres 17, SQLite dihapus, tes 8/8 |
 | Transport perangkat (MQTT) | `[~]` | klien MQTT + collector RFID jalan; telemetri ESP2 belum |
 | RFID (kartu, log tap, ACL) | `[x]` | **SELESAI 10 Des** — 16 tes unit, 7/7 tes ACL, dedupe terbukti |
+| Halaman /rfid (UI kelola) | `[x]` | **SELESAI 10 Des** — form daftar, enable/disable, hapus, log tap |
 | Broker + tunnel | `[x]` | mosquitto :1883+:9001 (localhost) + `wss://mqtt.farelfirdaus.site` + `https://clara.farelfirdaus.site` |
 | Firmware ESP1 (station) | `[ ]` | belum ada kode |
 | Firmware ESP2 (robot+gateway) | `[ ]` | belum ada kode |

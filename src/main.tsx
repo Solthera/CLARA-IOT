@@ -60,6 +60,7 @@ import type { User, Dashboard, Point, History, Source, Command } from "./types";
 import "./styles.css";
 import { Portal, ModuleShell } from "./portal";
 import { AccountPage, NotificationsPage, CyclesPage, ThemeToggle } from './features';
+import { RfidPage } from './rfid';
 import './interface.css';
 import { Operations, RobotControls, Network } from './robot';
 import { colorName, cycleResult } from './words';
@@ -2079,6 +2080,7 @@ function Workspace({ user, logout }: { user: User; logout: () => void }) {
               <Route path="/reports" element={<Reports {...props} />} />
               <Route path="/settings" element={<Settings {...props} />} />
               <Route path="/account" element={<AccountPage />} />
+              <Route path="/rfid" element={<RfidPage isAdmin={user.role === 'admin'} />} />
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/cycles" element={<CyclesPage data={props.data} />} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />

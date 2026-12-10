@@ -1,0 +1,87 @@
+/* ── Halaman RFID ──────────────────────────────────────────────────────────── */
+/* Layout form memakai grid supaya UID, nama, role, dan tombol sejajar di
+   desktop, tapi melipat rapi di layar sempit. Tanpa grid, label panjang
+   "Card UID" mendorong input ke lebar yang tidak konsisten.                  */
+
+.rfid-form .rfid-fields {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.2fr) minmax(140px, 1fr) minmax(120px, 0.7fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.rfid-form .rfid-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.82rem;
+  color: var(--secondary);
+}
+
+.rfid-form .rfid-fields input,
+.rfid-form .rfid-fields select {
+  width: 100%;
+}
+
+/* UID dibaca dan diketik ulang dari serial monitor, jadi harus monospace —
+   kalau tidak, "AABBCCDD" gampang tertukar dengan "AABBCDDD". */
+.rfid-form .rfid-fields small {
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.rfid-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.rfid-hint svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.rfid-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.rfid-actions .button {
+  padding: 4px 9px;
+  font-size: 0.76rem;
+}
+
+/* UID di tabel harus monospace dan tidak membungkus: satu huruf yang pindah
+   baris membuat orang membandingkan UID secara salah. */
+.panel table code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+@media (max-width: 860px) {
+  .rfid-form .rfid-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rfid-form .rfid-fields .button {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 560px) {
+  .rfid-form .rfid-fields {
+    grid-template-columns: 1fr;
+  }
+}

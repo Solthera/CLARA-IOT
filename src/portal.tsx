@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   ChevronRight,
   Cpu,
+  CreditCard,
   Database,
   FileBarChart2,
   FileSpreadsheet,
@@ -95,9 +96,10 @@ export const modules = [
     description:
       "Data sources, device integration, notifications, and account settings.",
     to: "/settings",
-    paths: ["/settings", "/account", "/notifications"],
+    paths: ["/settings", "/account", "/notifications", "/rfid"],
     links: [
       { to: "/settings", title: "Configuration", icon: Settings2 },
+      { to: "/rfid", title: "RFID cards", icon: CreditCard },
       { to: "/account", title: "Account", icon: ShieldCheck },
       { to: "/notifications", title: "Notifications", icon: Radio },
     ],
