@@ -144,16 +144,17 @@ Angka RAM di dokumen ini **belum diukur di board lo**, hanya hasil kompilasi
 - [ ] perilaku saat hotspot HP sleep / ganti channel
 - [ ] apakah akurasi warna cukup dengan `LED_DUTY 255` atau perlu diturunkan
 
-Hasil kompilasi terakhir (terukur):
+Hasil kompilasi terakhir (terukur, dengan verifikasi TLS aktif):
 
 ```text
-Sketch uses 1110013 bytes (84%) of program storage space. Maximum is 1310720 bytes.
-Global variables use 50188 bytes (15%) of dynamic memory, leaving 277492 bytes
+Sketch uses 1180785 bytes (90%) of program storage space. Maximum is 1310720 bytes.
+Global variables use 50196 bytes (15%) of dynamic memory, leaving 277484 bytes
 for local variables. Maximum is 327680 bytes.
 ```
 
-84% flash cukup tinggi karena TLS untuk `wss://`. Masih ada ruang, tapi jangan
-menambah library besar tanpa memeriksa ulang.
+90% flash itu tinggi, dan penyebabnya TLS untuk `wss://` — certificate bundle
+saja menyumbang sekitar 70 KB. Masih muat (sisa ~130 KB), tapi jangan menambah
+library besar tanpa memeriksa ulang ukurannya.
 
 ---
 
@@ -162,8 +163,41 @@ menambah library besar tanpa memeriksa ulang.
 | Gejala | Penyebab paling sering |
 |---|---|
 | Boot loop / crash berulang | I2C di GPIO 8/9 (pin flash). Pindah ke 21/22 |
+| `fatal error: secrets.h: No such file` | Belum `cp secrets.h.example secrets.h` |
+| `No server verification option set in esp_tls_cfg_t` | `cfg.broker.verification.crt_bundle_attach` belum diset — lihat di bawah |
 | `[tcs] sensor tidak terdeteksi` | SDA/SCL tertukar, atau tidak ada pull-up |
 | `[rfid] RC522 tidak terdeteksi` | Modul diberi 5 V (rusak), atau MISO/MOSI tertukar |
-| `[mqtt] terputus` berulang | Kata sandi salah, atau ACL menolak topik |
+| `[mqtt] terputus` berulang | Kata sandi salah, ACL menolak topik, atau TLS gagal |
 | Hitungan IR tidak naik | `IR_AKTIF_LOW` terbalik — ubah ke `false` |
 | Data tidak muncul di web | Cek `heap`; kalau 0, NTP gagal dan data ditahan |
+
+### Error TLS saat konek wss://
+
+```text
+E esp-tls-mbedtls: No server verification option set in esp_tls_cfg_t structure
+E esp-tls-mbedtls: Failed to set client configurations (ESP_ERR_MBEDTLS_SSL_SETUP_FAILED)
+E transport_ws: Error connecting to host mqtt.farelfirdaus.site:443
+```
+
+Artinya: `wss://` **wajib** punya salah satu opsi verifikasi. Tanpa itu esp-tls
+menolak membuat koneksi — bukan peringatan, koneksi tidak pernah terbentuk.
+
+Firmware ini memakai:
+
+```cpp
+cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+```
+
+dengan `#include "esp_crt_bundle.h"`. Root CA yang dipakai sertifikat Cloudflare
+(`GTS Root R4`, Google Trust Services) **ada di dalam bundle** bawaan core, jadi
+verifikasi berhasil tanpa menempel PEM manual.
+
+Konsekuensinya: bundle menambah sekitar 70 KB ke ukuran firmware — flash naik
+dari 84% ke 90%. Masih muat, tapi jangan menambah library besar lagi.
+
+Alternatif yang lebih hemat flash: tempel satu root CA sebagai PEM dengan
+`cfg.broker.verification.certificate = root_pem;`. Lebih kecil (~1,4 KB), tapi
+harus diperbarui manual kalau CA-nya berganti. Bundle dipilih karena ikut
+terbarui bersama core.
+
+

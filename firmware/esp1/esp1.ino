@@ -29,6 +29,7 @@
 #include <Adafruit_TCS34725.h>
 #include <MFRC522.h>
 #include "mqtt_client.h" // ESP-IDF MQTT: satu-satunya yang mendukung wss di Arduino
+#include "esp_crt_bundle.h" // root CA bawaan core, untuk verifikasi server wss
 #include "config.h"
 #include "secrets.h"
 
@@ -450,6 +451,16 @@ void setup() {
   char uri[] = MQTT_URI;
   esp_mqtt_client_config_t cfg = {};
   cfg.broker.address.uri = uri;
+  // WAJIB untuk wss://. Tanpa salah satu opsi verifikasi di sini, esp-tls
+  // menolak membuat koneksi dengan error:
+  //   "No server verification option set in esp_tls_cfg_t structure"
+  // Ini bukan peringatan — koneksi tidak akan pernah terbentuk.
+  //
+  // crt_bundle_attach memakai kumpulan root CA yang sudah tertanam di core
+  // ESP32 (CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y), jadi sertifikat Cloudflare
+  // (Google Trust Services) diverifikasi dengan benar. Alternatifnya
+  // certificate=<PEM>, tapi itu harus diperbarui manual saat CA berubah.
+  cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
   cfg.credentials.username = MQTT_USER;
   cfg.credentials.authentication.password = MQTT_PASS;
   cfg.session.keepalive = MQTT_KEEPALIVE_S;
