@@ -12,6 +12,7 @@ import { METRICS, PERIODS, PHASES, BOX_COLORS, ACCEPTED_COLORS, validateMeasurem
 import { createMqttClient } from './mqtt/client.mjs';
 import { createRfidCollector, TOPICS as MQTT_TOPICS } from './mqtt/rfid.mjs';
 import { createStationCollector } from './mqtt/station.mjs';
+import { createCommandBridge, TOPICS as COMMAND_TOPICS } from './mqtt/commands.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -29,6 +30,10 @@ if (!process.env.DEVICE_TOKEN && !existsSync(tokenPath)) writeFileSync(tokenPath
 // Kalau MQTT_PASSWORD belum diisi, server tetap jalan (halaman web tidak
 // ikut mati) tapi perangkat akan menerima "tidak terjangkau".
 let mqtt = null;
+// Dibuat setelah `states` ada (di bawah), karena bridge perlu menulis state
+// perangkat. Dispatcher di bawah memakai opsional `?.` supaya pesan yang tiba
+// sebelum bridge siap tidak melempar.
+let commandBridge = null;
 const rfidCollector = createRfidCollector({ pool, mqtt: { publish: (t, b) => mqtt?.publish(t, b) } });
 const stationCollector = createStationCollector({ pool, mqtt: { publish: (t, b) => mqtt?.publish(t, b) } });
 
@@ -39,16 +44,18 @@ const stationCollector = createStationCollector({ pool, mqtt: { publish: (t, b) 
 // dipanggil. Ini pernah terjadi dan membuat telemetri hilang tanpa error.
 const stationTopics = new Set(stationCollector.topics);
 const rfidTopics = new Set(rfidCollector.topics);
+const commandTopics = new Set([COMMAND_TOPICS.ack, COMMAND_TOPICS.status]);
 const onMqttMessage = (topic, body) => {
   if (rfidTopics.has(topic)) return rfidCollector.onMessage(topic, body);
   if (stationTopics.has(topic)) return stationCollector.onMessage(topic, body);
+  if (commandTopics.has(topic)) return commandBridge?.onMessage(topic, body) ?? null;
   console.warn(`[mqtt] tidak ada collector untuk topik ${topic}`);
   return null;
 };
 
 if (process.env.MQTT_PASSWORD) {
   mqtt = createMqttClient({
-    onConnect: () => mqtt.subscribe([...rfidTopics, ...stationTopics]),
+    onConnect: () => mqtt.subscribe([...rfidTopics, ...stationTopics, ...commandTopics]),
     onMessage: onMqttMessage,
   });
 } else {
@@ -147,6 +154,14 @@ const states = {
 };
 const deviceLinks = { sensorStation: null, espNow: null, ps4: null, gamepadSupported: false, updatedAt: null };
 
+// Bridge perintah baru bisa dibuat di sini karena butuh `states`.
+commandBridge = createCommandBridge({
+  pool,
+  mqtt: { publish: (t, b, o) => mqtt?.publish(t, b, o) === true },
+  states,
+  log,
+});
+
 // ── Middleware ──────────────────────────────────────────────────────────────
 function cookieToken(req) {
   return req.headers.cookie?.split(';').map(s => s.trim())
@@ -186,11 +201,17 @@ const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch
 // ── Health ──────────────────────────────────────────────────────────────────
 app.get('/api/health', wrap(async (req, res) => {
   const dbOk = await scalar(pool, 'SELECT 1');
+  // `queue` = perintah yang belum final. Ini angka yang menentukan apakah
+  // tombol Control masih bisa dipakai: selama > 0, POST /api/commands menolak
+  // dengan 409 ("wait for the previous command").
+  const queue = Number(await scalar(pool,
+    "SELECT count(*) FROM commands WHERE status IN ('pending','dispatched')") || 0);
   res.json({
     ok: dbOk === 1,
     service: 'CLARA',
     database: 'PostgreSQL',
     mqtt: mqtt ? (mqtt.state.connected ? 'connected' : 'offline') : 'disabled',
+    queue,
   });
 }));
 
@@ -547,6 +568,17 @@ app.post('/api/commands', user, admin, wrap(async (req, res) => {
     `INSERT INTO commands (timestamp, updated_at, source, user_id, type, payload, status, message)
      VALUES ($1,$1,$2,$3,$4,$5,'pending','Waiting for execution') RETURNING id`,
     [new Date(), source, req.user.id, type, JSON.stringify(payload)]);
+
+  // Perintah untuk perangkat nyata dikirim lewat MQTT. Kalau broker mati,
+  // dispatch() menandai transport 'http' dan status tetap 'pending' — jalur
+  // lama GET /api/device/commands masih bisa memungutnya.
+  // Simulator tidak lewat sini: siklusnya diproses di tick().
+  if (source === 'device' && commandBridge) {
+    const result = await commandBridge.dispatch({ id: row.id, type, payload: JSON.stringify(payload) });
+    log(source, 'info', 'Command queued', `${req.user.username} · ${type}`);
+    return res.status(202).json({ id: row.id, status: 'pending', ...result });
+  }
+
   log(source, 'info', 'Command queued', `${req.user.username} · ${type}`);
   res.status(202).json({ id: row.id, status: 'pending' });
 }));
@@ -706,13 +738,22 @@ app.post('/api/device/telemetry', device, wrap(async (req, res) => {
 
 app.get('/api/device/commands', device, wrap(async (req, res) => {
   // Kirim ulang perintah dispatched sampai ACK; firmware wajib deduplikasi per id.
+  //
+  // `transport IS DISTINCT FROM 'mqtt'` WAJIB: perintah yang sudah dipublish
+  // ke clara/esp2/cmd tidak boleh ikut dipungut di sini. Tanpa penjagaan ini
+  // perangkat menerima perintah yang sama dua kali — sekali lewat MQTT,
+  // sekali lewat HTTP. `IS DISTINCT FROM` dipakai (bukan `<>`) karena baris
+  // lama punya transport NULL, dan `NULL <> 'mqtt'` bernilai NULL (bukan true),
+  // sehingga perintah lama justru akan hilang dari jalur ini.
   const rows = await query(pool,
     `SELECT id, type, payload, timestamp FROM commands
-      WHERE source = 'device' AND status IN ('pending','dispatched') ORDER BY id LIMIT 5`);
+      WHERE source = 'device' AND status IN ('pending','dispatched')
+        AND transport IS DISTINCT FROM 'mqtt'
+      ORDER BY id LIMIT 5`);
   for (const row of rows) {
     await query(pool,
-      `UPDATE commands SET status = 'dispatched', updated_at = now(),
-              message = 'Dikirim ke ESP32; menunggu ACK'
+      `UPDATE commands SET status = 'dispatched', transport = COALESCE(transport, 'http'),
+              updated_at = now(), message = 'Dikirim lewat HTTP; menunggu ACK'
         WHERE id = $1 AND status = 'pending'`, [row.id]);
   }
   res.json(rows.map(row => ({ ...row, payload: JSON.parse(row.payload) })));

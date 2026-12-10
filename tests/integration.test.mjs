@@ -112,6 +112,14 @@ before(async () => {
       ADMIN_PASSWORD: 'TestAdmin!',
       VIEWER_PASSWORD: 'TestViewer!',
       DATA_DIR: '/tmp/clara-test-data',
+      // KOSONGKAN dengan sengaja. Tanpa ini, `import 'dotenv/config'` di
+      // server/index.mjs memuat MQTT_PASSWORD dari .env, server uji ikut
+      // menyambung ke broker sungguhan, dan perintah ditandai transport 'mqtt'
+      // sehingga jalur HTTP yang diuji di sini tidak pernah dipakai.
+      // dotenv tidak menimpa variabel yang sudah ada, jadi string kosong
+      // sudah cukup untuk mematikan MQTT di proses uji.
+      MQTT_PASSWORD: '',
+      MQTT_URL: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

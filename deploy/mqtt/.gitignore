@@ -1,6 +1,9 @@
 passwd
 acl.runtime
 .secrets.txt
+# Cadangan rotasi password (mis. .secrets.txt.bak-1796919312) juga memuat
+# kredensial. Tanpa pola ini satu `git add -A` cukup untuk membocorkannya.
+.secrets.txt.bak*
 .env
 data/
 test/node_modules/
