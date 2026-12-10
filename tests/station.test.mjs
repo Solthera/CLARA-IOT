@@ -1,0 +1,102 @@
+// ── Tes unit telemetri stasiun (tanpa DB, tanpa broker) ─────────────────────
+// Fokus pada dua hal yang mudah salah dan mahal akibatnya:
+//   1. Validasi payload (MQTT tidak punya HTTP 400; ini satu-satunya penjaga)
+//   2. Pemetaan 11 kelas warna → 3 bin yang benar-benar dipilah
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  validateStationReading, colorToBin, COLOR_CLASSES, METRICS,
+} from '../server/domain.mjs';
+
+const dasar = { device_id: 'CLARA-ESP1', ts: 1796896766649, r: 210, g: 40, b: 55, color_raw: 'MERAH' };
+
+describe('colorToBin', () => {
+  test('tiga warna yang dipilah dipetakan ke bin yang benar', () => {
+    assert.equal(colorToBin('MERAH'), 'Merah');
+    assert.equal(colorToBin('KUNING'), 'Kuning');
+    assert.equal(colorToBin('BIRU'), 'Biru');
+  });
+
+  test('kelas lain tidak dipilah → "Tidak dikenal", bukan dibuang', () => {
+    // Sensor sanggup membedakannya, tapi alat tidak punya lajurnya.
+    // Menyimpan "Tidak dikenal" lebih jujur daripada menebak ke salah satu bin.
+    for (const k of ['ORANYE', 'CYAN', 'UNGU', 'PINK', 'PUTIH', 'ABU-ABU']) {
+      assert.equal(colorToBin(k), 'Tidak dikenal', `gagal untuk ${k}`);
+    }
+  });
+
+  test('11 kelas semuanya punya pemetaan (tidak ada yang undefined)', () => {
+    for (const k of COLOR_CLASSES) {
+      assert.ok(colorToBin(k), `${k} tidak terpetakan`);
+    }
+  });
+
+  test('kelas tak dikenal tidak menyebabkan undefined', () => {
+    assert.equal(colorToBin('NGAWUR'), 'Tidak dikenal');
+  });
+});
+
+describe('validateStationReading', () => {
+  test('payload normal lolos', () => {
+    const { errors, data } = validateStationReading(dasar);
+    assert.deepEqual(errors, []);
+    assert.equal(data.colorBin, 'Merah');
+    assert.equal(data.red, 210);
+  });
+
+  test('kanal harus 0-255 bilangan bulat', () => {
+    for (const bad of [-1, 256, 12.5, 'abc', null]) {
+      const { errors } = validateStationReading({ ...dasar, r: bad });
+      assert.ok(errors.length, `r=${JSON.stringify(bad)} seharusnya ditolak`);
+    }
+  });
+
+  test('color_raw harus salah satu dari 11 kelas', () => {
+    assert.ok(validateStationReading({ ...dasar, color_raw: 'MERAH MUDA' }).errors.length);
+    assert.ok(validateStationReading({ ...dasar, color_raw: undefined }).errors.length);
+  });
+
+  test('color_raw huruf kecil tetap diterima (dinormalkan)', () => {
+    const { errors, data } = validateStationReading({ ...dasar, color_raw: 'merah' });
+    assert.deepEqual(errors, []);
+    assert.equal(data.colorRaw, 'MERAH');
+  });
+
+  test('ts wajib ada dan positif', () => {
+    for (const bad of [0, -1, undefined, 'x']) {
+      assert.ok(validateStationReading({ ...dasar, ts: bad }).errors.length, `ts=${bad} seharusnya ditolak`);
+    }
+  });
+
+  test('device_id dengan karakter aneh ditolak', () => {
+    assert.ok(validateStationReading({ ...dasar, device_id: 'esp1/../x' }).errors.length);
+    assert.ok(validateStationReading({ ...dasar, device_id: 'a b' }).errors.length);
+  });
+
+  test('counts opsional, tapi kalau ada harus tiga lajur valid', () => {
+    assert.deepEqual(validateStationReading({ ...dasar, counts: { merah: 1, kuning: 2, biru: 3 } }).errors, []);
+    assert.ok(validateStationReading({ ...dasar, counts: { merah: -1, kuning: 2, biru: 3 } }).errors.length);
+    assert.ok(validateStationReading({ ...dasar, counts: { merah: 1 } }).errors.length, 'kuning/biru hilang');
+    assert.ok(validateStationReading({ ...dasar, counts: [] }).errors.length);
+  });
+
+  test('payload bukan object ditolak', () => {
+    for (const bad of [null, [], 'x', 42]) {
+      assert.ok(validateStationReading(bad).errors.length, `${JSON.stringify(bad)} seharusnya ditolak`);
+    }
+  });
+});
+
+describe('metrik penghitung lajur', () => {
+  test('tiga metrik count_* terdaftar dengan satuan count', () => {
+    for (const k of ['count_merah', 'count_kuning', 'count_biru']) {
+      assert.ok(METRICS[k], `${k} tidak terdaftar di METRICS`);
+      assert.equal(METRICS[k].unit, 'count');
+    }
+  });
+
+  test('batas atas cukup untuk sesi panjang', () => {
+    // 4 jam pada 1 objek/detik = 14.400; batas 1e9 jauh di atasnya.
+    assert.ok(METRICS.count_merah.max >= 14400 * 10);
+  });
+});

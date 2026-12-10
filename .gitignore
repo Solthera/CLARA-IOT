@@ -37,3 +37,8 @@ npm-debug.log*
 Thumbs.db
 .idea/
 .vscode/
+
+# ── Firmware ────────────────────────────────────────────────────────────────
+# secrets.h berisi kata sandi WiFi + broker. Template-nya (.example) yang di-commit.
+firmware/*/secrets.h
+firmware/*/build/

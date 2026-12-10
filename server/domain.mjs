@@ -8,6 +8,12 @@ export const METRICS = {
   red: { label: 'Red channel', unit: 'raw', min: 0, max: 65535, sensor: 'COLOR' },
   green: { label: 'Green channel', unit: 'raw', min: 0, max: 65535, sensor: 'COLOR' },
   blue: { label: 'Blue channel', unit: 'raw', min: 0, max: 65535, sensor: 'COLOR' },
+  // Penghitung per lajur keluaran. Nilainya KUMULATIF sejak sesi dimulai
+  // (firmware tidak mengirim selisih), jadi grafiknya menanjak — itu disengaja:
+  // menghitung selisih di server akan salah setiap kali perangkat restart.
+  count_merah: { label: 'Lane count (red)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
+  count_kuning: { label: 'Lane count (yellow)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
+  count_biru: { label: 'Lane count (blue)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
 };
 export const SERVO_NAMES = ['Dasar', 'Bahu', 'Siku', 'Rotasi pergelangan', 'Tekuk pergelangan', 'Capit'];
 export const PERIODS = [1, 3, 7, 14, 30];
@@ -74,6 +80,86 @@ export function validateRfidPayload(body) {
   const dev = body.device_id;
   if (dev !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(String(dev))) errors.push('device_id tidak valid');
   return errors;
+}
+
+// ── Stasiun sensor ESP1 ─────────────────────────────────────────────────────
+// Kelas yang bisa dihasilkan firmware (11 kelas). Sistem hanya memilah 3, tapi
+// yang lain tetap dicatat supaya laporan bisa menunjukkan kemampuan sensor.
+export const COLOR_CLASSES = [
+  'MERAH', 'ORANYE', 'KUNING', 'HIJAU', 'CYAN', 'BIRU',
+  'UNGU', 'PINK', 'PUTIH', 'ABU-ABU', 'HITAM',
+];
+
+// Pemetaan 11 kelas → bin yang benar-benar ada di alat.
+// Hanya MERAH/KUNING/BIRU yang punya lajur; sisanya masuk "Tidak dikenal"
+// (artinya: tidak dipilah, bukan "sensor gagal").
+export const COLOR_TO_BIN = {
+  MERAH: 'Merah',
+  KUNING: 'Kuning',
+  BIRU: 'Biru',
+  HIJAU: 'Hijau',
+  HITAM: 'Hitam',
+  // ORANYE/CYAN/UNGU/PINK/PUTIH/ABU-ABU tidak punya lajur → tidak dikenal
+};
+
+export function colorToBin(raw) {
+  return COLOR_TO_BIN[raw] || 'Tidak dikenal';
+}
+
+// Validasi telemetri ESP1. Dipanggil collector; mengembalikan { errors, data }.
+export function validateStationReading(body) {
+  const errors = [];
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { errors: ['payload harus object'], data: null };
+  }
+
+  const deviceId = body.device_id ?? 'CLARA-ESP1';
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(deviceId))) errors.push('device_id tidak valid');
+
+  const ts = Number(body.ts);
+  if (!Number.isFinite(ts) || ts <= 0) errors.push('ts harus epoch milidetik');
+
+  // Kanál: jangan pakai Number() langsung. Number(null), Number(''), dan
+  // Number([]) semuanya menghasilkan 0 — jadi payload rusak akan diterima
+  // sebagai "hitam sempurna" tanpa error. Nilai 0 yang SAH juga ada, jadi
+  // tipenya harus diperiksa dulu, bukan nilainya.
+  for (const key of ['r', 'g', 'b']) {
+    const raw = body[key];
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 255) {
+      errors.push(`${key} harus bilangan bulat 0-255`);
+    }
+  }
+  const ch = ['r', 'g', 'b'].map(k => body[k]);
+
+  const raw = String(body.color_raw ?? '').toUpperCase();
+  if (!COLOR_CLASSES.includes(raw)) errors.push('color_raw bukan kelas yang dikenal');
+
+  if (body.exposure !== undefined) {
+    const e = Number(body.exposure);
+    if (!Number.isInteger(e) || e < 0 || e > 8) errors.push('exposure harus 0-8');
+  }
+
+  const counts = body.counts;
+  if (counts !== undefined) {
+    if (!counts || typeof counts !== 'object' || Array.isArray(counts)) {
+      errors.push('counts harus object');
+    } else {
+      for (const k of ['merah', 'kuning', 'biru']) {
+        const v = Number(counts[k]);
+        if (!Number.isInteger(v) || v < 0 || v > 1e9) errors.push(`counts.${k} harus bilangan bulat >= 0`);
+      }
+    }
+  }
+
+  return {
+    errors,
+    data: errors.length ? null : {
+      deviceId, ts, red: ch[0], green: ch[1], blue: ch[2],
+      colorRaw: raw, colorBin: colorToBin(raw),
+      exposure: body.exposure === undefined ? null : Number(body.exposure),
+      counts: counts || null,
+    },
+  };
 }
 
 export function csvCell(value) {

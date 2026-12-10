@@ -1,0 +1,103 @@
+// ── Collector MQTT: telemetri stasiun sensor (ESP1) ─────────────────────────
+// Menerima pembacaan warna + hitungan lajur, lalu:
+//   1. menyimpan deteksi ke tabel `detections` (raw + hasil klasifikasi)
+//   2. menyimpan hitungan lajur ke `measurements` sebagai metrik kumulatif
+//   3. menandai perangkat hidup (lastSeen) untuk indikator online di web
+//
+// Kenapa deteksi dan hitungan dipisah ke tabel berbeda:
+//   detections  = "objek apa yang terlihat" (satu baris per pembacaan)
+//   measurements= "berapa banyak per lajur" (deret waktu kumulatif)
+// Menyatukannya membuat query agregasi harus menebak-nebak baris mana yang apa.
+import { validateStationReading, METRICS } from '../domain.mjs';
+
+export const STATION_TOPICS = {
+  telemetry: 'clara/esp1/telemetry',
+  status: 'clara/esp1/status',
+};
+
+// Batas waktu — asimetris, dan itu disengaja.
+//
+// Versi pertama memakai |selisih| < 10 menit. Itu SALAH: perangkat yang
+// kehilangan WiFi 30 menit akan mengirim buffer offline-nya dengan timestamp
+// lama, lalu semuanya ditolak — buffer jadi tidak berguna justru pada kasus
+// yang ia ada untuk menangani.
+//
+//   MASA DEPAN  > 10 menit  → jam perangkat salah. Ditolak: data "dari masa
+//                             depan" akan merusak grafik dan urutan.
+//   MASA LALU   > 7 hari    → terlalu tua, kemungkinan sampah. Ditolak.
+//   Di antaranya            → diterima. Nilai yang telat adalah data yang
+//                             jujur; lebih baik tercatat terlambat daripada hilang.
+const FUTURE_TOLERANCE_MS = 10 * 60 * 1000;
+const PAST_TOLERANCE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function createStationCollector({ pool, mqtt, now = () => new Date() }) {
+  /** Menyimpan satu pembacaan. Dipisah supaya bisa diuji tanpa broker. */
+  async function handleReading(body) {
+    const { errors, data } = validateStationReading(body);
+    if (errors.length) {
+      console.warn('[station] payload ditolak:', errors.join('; '));
+      return { ok: false, reason: 'invalid', errors };
+    }
+
+    const at = new Date(data.ts);
+    const delta = at.getTime() - now().getTime();
+    if (delta > FUTURE_TOLERANCE_MS) {
+      console.warn(`[station] timestamp ${Math.round(delta / 1000)}s di masa depan — jam perangkat salah`);
+      return { ok: false, reason: 'clock-future', skewMs: delta };
+    }
+    if (-delta > PAST_TOLERANCE_MS) {
+      console.warn(`[station] timestamp ${Math.round(-delta / 3600000)} jam ke belakang — terlalu tua`);
+      return { ok: false, reason: 'clock-past', skewMs: delta };
+    }
+    // Data yang telat (buffer offline) tetap dicatat, tapi diberi tanda di log
+    // supaya saat menelusuri "kenapa grafik bolong" penyebabnya jelas.
+    if (-delta > FUTURE_TOLERANCE_MS) {
+      console.log(`[station] data telat ${Math.round(-delta / 60000)} menit (buffer offline) — tetap disimpan`);
+    }
+
+    try {
+      // ON CONFLICT: perangkat mengirim ulang saat ACK hilang. Tanpa ini,
+      // satu objek bisa tercatat berkali-kali dan hitungan laporan membengkak.
+      const inserted = await pool.query(
+        `INSERT INTO detections (device_id, ts, red, green, blue, color_raw, color_bin, exposure)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         ON CONFLICT (device_id, ts) DO NOTHING
+         RETURNING id`,
+        [data.deviceId, at, data.red, data.green, data.blue, data.colorRaw, data.colorBin, data.exposure],
+      );
+
+      if (data.counts) {
+        // Kumulatif: kirim apa adanya. Server tidak menghitung selisih karena
+        // perangkat yang restart akan memulai dari 0 dan selisihnya jadi negatif.
+        const rows = [
+          ['count_merah', data.counts.merah],
+          ['count_kuning', data.counts.kuning],
+          ['count_biru', data.counts.biru],
+        ];
+        for (const [key, value] of rows) {
+          await pool.query(
+            `INSERT INTO measurements (device_id, sensor_id, value, unit, timestamp, source)
+             VALUES ($1,$2,$3,$4,$5,'device') ON CONFLICT DO NOTHING`,
+            [data.deviceId, key, value, METRICS[key].unit, at],
+          );
+        }
+      }
+
+      if (inserted.rowCount) {
+        console.log(`[station] ${data.deviceId} ${data.colorRaw}→${data.colorBin} ` +
+          `rgb(${data.red},${data.green},${data.blue})`);
+      }
+      return { ok: true, stored: inserted.rowCount > 0, colorBin: data.colorBin };
+    } catch (err) {
+      console.error('[station] gagal menyimpan:', err.message);
+      return { ok: false, reason: 'db', error: err.message };
+    }
+  }
+
+  async function onMessage(topic, body) {
+    if (topic === STATION_TOPICS.telemetry) return handleReading(body);
+    return null;
+  }
+
+  return { onMessage, handleReading, topics: [STATION_TOPICS.telemetry] };
+}

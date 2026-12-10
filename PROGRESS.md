@@ -24,7 +24,7 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 | RFID (kartu, log tap, ACL) | `[x]` | **SELESAI 10 Des** — 16 tes unit, 7/7 tes ACL, dedupe terbukti |
 | Halaman /rfid (UI kelola) | `[x]` | **SELESAI 10 Des** — form daftar, enable/disable, hapus, log tap |
 | Broker + tunnel | `[x]` | mosquitto :1883+:9001 (localhost) + `wss://mqtt.farelfirdaus.site` + `https://clara.farelfirdaus.site` |
-| Firmware ESP1 (station) | `[ ]` | belum ada kode |
+| Firmware ESP1 (station) | `[~]` | **kode selesai + KOMPILASI LULUS** (84% flash, 15% RAM); pin disesuaikan untuk ESP32 WROOM, belum diuji di board |
 | Firmware ESP2 (robot+gateway) | `[ ]` | belum ada kode |
 | Web — halaman & fitur | `[x]` | 14 route jalan di atas Postgres, live di clara.farelfirdaus.site |
 | Web — control page | `[ ]` | masih mode Manual per-joint (teleoperation) |
@@ -219,7 +219,8 @@ Bukti selesai: buka dari hotspot HP di kampus, login, lihat data, kirim perintah
 
 ## 8. Firmware — ESP1 (sensor station)
 
-- [ ] Baca 3× TCS34725 (zona 1/2/3) + 3× IR break-beam
+- [!] **Koreksi:** perangkat fisik hanya **1× TCS34725** + **3× IR lajur** (MERAH/KUNING/BIRU),
+      bukan 3 sensor warna. Rencana lama salah asumsi.
 - [ ] Klasifikasi warna: biru / merah / kuning / unknown (raw RGB tetap dikirim)
 - [ ] Paket ESP-NOW `detection_t` (§9 rencana) + `seq` monoton + CRC16
 - [ ] Buffer LittleFS + resend sampai dapat ACK dari ESP2

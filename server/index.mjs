@@ -11,6 +11,7 @@ import { createPool, APP_URL, one, query, scalar, tx, ts } from './db/pool.mjs';
 import { METRICS, PERIODS, PHASES, BOX_COLORS, ACCEPTED_COLORS, validateMeasurement, validateCommand, csvCell, normUid, prettyUid } from './domain.mjs';
 import { createMqttClient } from './mqtt/client.mjs';
 import { createRfidCollector, TOPICS as MQTT_TOPICS } from './mqtt/rfid.mjs';
+import { createStationCollector } from './mqtt/station.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -29,14 +30,29 @@ if (!process.env.DEVICE_TOKEN && !existsSync(tokenPath)) writeFileSync(tokenPath
 // ikut mati) tapi perangkat akan menerima "tidak terjangkau".
 let mqtt = null;
 const rfidCollector = createRfidCollector({ pool, mqtt: { publish: (t, b) => mqtt?.publish(t, b) } });
+const stationCollector = createStationCollector({ pool, mqtt: { publish: (t, b) => mqtt?.publish(t, b) } });
+
+// Satu handler untuk semua topik. PENTING: dispatch berdasarkan TOPIK, bukan
+// dengan `collectorA.onMessage(t) ?? collectorB.onMessage(t)`.
+// Kedua onMessage bersifat async, jadi hasilnya selalu Promise — dan
+// `Promise ?? x` tidak pernah memilih x. Collector kedua tidak akan pernah
+// dipanggil. Ini pernah terjadi dan membuat telemetri hilang tanpa error.
+const stationTopics = new Set(stationCollector.topics);
+const rfidTopics = new Set(rfidCollector.topics);
+const onMqttMessage = (topic, body) => {
+  if (rfidTopics.has(topic)) return rfidCollector.onMessage(topic, body);
+  if (stationTopics.has(topic)) return stationCollector.onMessage(topic, body);
+  console.warn(`[mqtt] tidak ada collector untuk topik ${topic}`);
+  return null;
+};
 
 if (process.env.MQTT_PASSWORD) {
   mqtt = createMqttClient({
-    onConnect: () => rfidCollector.topics.forEach(t => mqtt.subscribe(t)),
-    onMessage: rfidCollector.onMessage,
+    onConnect: () => mqtt.subscribe([...rfidTopics, ...stationTopics]),
+    onMessage: onMqttMessage,
   });
 } else {
-  console.warn('[mqtt] MQTT_PASSWORD belum diisi — collector RFID tidak aktif.');
+  console.warn('[mqtt] MQTT_PASSWORD belum diisi — collector RFID & telemetri tidak aktif.');
 }
 
 const app = express();
