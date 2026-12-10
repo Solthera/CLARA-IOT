@@ -242,22 +242,55 @@ static const char *namaWarna(float r, float g, float b, float &h, float &s, floa
 }
 
 // ── RFID: request-response lewat MQTT ───────────────────────────────────────
+// `rid` WAJIB unik lintas reboot, bukan cuma dalam satu sesi.
+//
+// Kunci dedupe di server adalah (device_id, rid). Versi pertama memakai
+// ridCounter yang mulai dari 0 setiap boot, sehingga tap pertama setelah
+// restart memakai rid=1 lagi — dan server membuangnya sebagai "duplikat"
+// dari tap pertama sesi sebelumnya. Gejalanya: kartu ditempel, balasan datang,
+// tapi TIDAK ADA baris baru di database. Sangat sulit dilacak karena semuanya
+// tampak normal.
+//
+// Solusi: rid = (epoch detik saat boot) × 100000 + nomor urut.
+// Selama jam perangkat benar (NTP), rid tidak mungkin bertabrakan antar boot.
+// Kalau NTP gagal, dipakai nilai acak dari ESP.getEfuseMac() sebagai gantinya
+// supaya tetap tidak mulai dari 0.
+//
+// Pengali 100000, bukan 1000: satu sesi bisa berjalan berjam-jam dan tap tidak
+// dibatasi hanya oleh RFID_JEDA_MS (kartu berbeda boleh ditempel beruntun).
+// Dengan 1000 slot, sesi yang menghasilkan lebih dari 1000 tap akan memakai
+// rid yang bertabrakan dengan boot berikutnya — bug yang sama, hanya lebih
+// lambat muncul. 100000 slot = tidak mungkin tercapai dalam satu sesi.
+static uint64_t ridBootBase = 0;
 static uint32_t ridCounter = 0;
-static uint32_t ridTunggu = 0;
+static uint64_t ridTunggu = 0;
 static uint32_t ridDeadline = 0;
 static volatile int ridHasil = -1; // -1 belum, 0 gagal, 1 granted
 static String uidTerakhir;
 static uint32_t uidWaktu = 0;
 
+static void ridSiapkan() {
+  const time_t now = time(nullptr);
+  if (now >= 1700000000) {
+    // 100000 slot per detik boot. Sisa bagi 100 juta detik (~3,2 tahun) membuat
+    // nilainya tidak tumbuh tanpa batas, tapi tetap unik dalam rentang pakai.
+    ridBootBase = ((uint64_t)now % 100000000ULL) * 100000ULL;
+  } else {
+    // Tanpa jam: pakai MAC chip. Tetap unik per board, tidak mulai dari nol.
+    ridBootBase = ((uint64_t)(ESP.getEfuseMac() & 0xFFFFF) + 1ULL) * 100000000ULL;
+  }
+  Serial.printf("[rfid] rid base = %llu\n", (unsigned long long)ridBootBase);
+}
+
 static void rfidKirim(const String &uid) {
   ridCounter++;
-  ridTunggu = ridCounter;
+  ridTunggu = ridBootBase + ridCounter;
   ridHasil = -1;
   ridDeadline = millis() + RFID_TIMEOUT_MS;
 
-  char p[160];
-  snprintf(p, sizeof p, "{\"rid\":%lu,\"uid\":\"%s\",\"device_id\":\"%s\"}",
-           (unsigned long)ridTunggu, uid.c_str(), DEVICE_ID);
+  char p[192];
+  snprintf(p, sizeof p, "{\"rid\":%llu,\"uid\":\"%s\",\"device_id\":\"%s\"}",
+           (unsigned long long)ridTunggu, uid.c_str(), DEVICE_ID);
 
   if (!publish(TOPIC_RFID, p)) {
     bufferSimpan(TOPIC_RFID, p);
@@ -317,12 +350,17 @@ static void onMqttEvent(void *, esp_event_base_t, int32_t id, void *data) {
 
       if (topic == TOPIC_RFID_RESULT) {
         // Ambil "rid" dan "ok" tanpa pustaka JSON: payload kecil dan tetap.
+        // strtoull, BUKAN strtoul: rid sekarang 64-bit (basis epoch × 1000).
+        // Dengan strtoul, balasan tidak akan pernah cocok dan perangkat selalu
+        // mengira server tidak menjawab.
         const int ri = payload.indexOf("\"rid\":");
-        const uint32_t rid = ri >= 0 ? strtoul(payload.c_str() + ri + 6, nullptr, 10) : 0;
+        const uint64_t rid = ri >= 0
+            ? strtoull(payload.c_str() + ri + 6, nullptr, 10)
+            : 0ULL;
         if (rid != ridTunggu) break; // balasan untuk tap lain
         ridHasil = payload.indexOf("\"ok\":true") >= 0 ? 1 : 0;
-        Serial.printf("[rfid] verdict rid=%lu → %s\n",
-                      (unsigned long)rid, ridHasil ? "diterima" : "ditolak");
+        Serial.printf("[rfid] verdict rid=%llu → %s\n",
+                      (unsigned long long)rid, ridHasil ? "diterima" : "ditolak");
       } else if (topic == TOPIC_CMD) {
         if (payload.indexOf("calibrate") >= 0) {
           Serial.println("[cmd] calibrate");
@@ -446,6 +484,8 @@ void setup() {
   setStep(1);
   if (digitalRead(PIN_BTN) == LOW || !muatKalibrasi()) kalibrasi();
   else Serial.println("[kal] data kalibrasi dimuat dari NVS");
+
+  ridSiapkan(); // rid harus unik lintas reboot — lihat catatan di atas
 
   // MQTT: wss wajib, karena broker dijangkau lewat Cloudflare Tunnel.
   char uri[] = MQTT_URI;
