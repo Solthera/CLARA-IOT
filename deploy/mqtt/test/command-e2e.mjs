@@ -95,9 +95,15 @@ cek('pindah ke sumber device', src.status === 200, JSON.stringify(src.body));
 
 // 3. Status perangkat dulu, supaya backend menganggap ESP2 online.
 //    Tanpa ini, POST /api/commands menolak dengan 409 "ESP32 offline".
+//
+//    `ts` WAJIB ada: backend memakai jam PERANGKAT untuk lastSeen, karena
+//    pesan status retained dikirim ulang broker setiap backend restart.
+//    Tanpa ts, perangkat tidak akan pernah dianggap online — dan itu memang
+//    yang diinginkan.
 await mqttPub('clara/esp2/status', {
   mode: 'auto', running: false, phase: 'Siap',
   angles: [90, 90, 90, 90, 90, 90],
+  ts: Date.now(),
 });
 await new Promise(r => setTimeout(r, 800));
 

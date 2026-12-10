@@ -249,6 +249,43 @@ test('integrasi ESP32: token, telemetri, offline, pengiriman ulang dan ACK idemp
   assert.equal(malformed.status, 400);
 });
 
+// Regresi: dua bug yang muncul saat menghubungkan jembatan perintah.
+//
+// Bug 1 — status retained dikirim ulang broker setiap backend restart. Kalau
+//   `lastSeen` diisi jam server, perangkat yang sudah mati berjam-jam tampil
+//   "online" lagi setiap restart. Dashboard berbohong justru saat paling
+//   dibutuhkan.
+// Bug 2 — `running: true` yang tertinggal di status retained mengunci
+//   /api/source dan /api/sorting-plan selamanya (409 terus) tanpa jalan keluar
+//   dari UI, karena perangkat yang mati tidak mungkin sedang berlari.
+test('status basi tidak membuat perangkat online dan tidak mengunci ganti source', { skip, timeout: 30000 }, async () => {
+  assert.equal((await request('/source', { method: 'POST', body: { source: 'device' } })).status, 200);
+  const telemetry = {
+    device_id: 'CLARA-ESP32',
+    measurements: { power: 5 },
+    state: { mode: 'auto', running: true, phase: 'Memilah', angles: [90, 90, 90, 90, 90, 90] },
+  };
+  assert.equal((await request('/device/telemetry', { method: 'POST', body: telemetry, headers: deviceHeaders })).status, 200);
+  assert.equal((await request('/dashboard')).data.online, true);
+
+  // Ganti source saat perangkat ONLINE dan running harus tetap ditolak.
+  assert.equal((await request('/source', { method: 'POST', body: { source: 'simulator' } })).status, 409);
+
+  // Tunggu sampai jendela online (15 s) lewat — perangkat dianggap mati
+  // walaupun state terakhirnya masih running: true.
+  await new Promise(resolve => setTimeout(resolve, 16000));
+  const dash = (await request('/dashboard')).data;
+  assert.equal(dash.online, false, 'perangkat harus terbaca offline setelah 15 detik tanpa kabar');
+  assert.equal(dash.state.running, true, 'state mentah masih menyimpan running true');
+
+  // Inilah perbaikannya: status basi tidak boleh mengunci UI.
+  assert.equal((await request('/source', { method: 'POST', body: { source: 'simulator' } })).status, 200,
+    'status basi tidak boleh mengunci ganti source');
+
+  // Kembalikan ke kondisi device agar tes berikutnya konsisten.
+  assert.equal((await request('/source', { method: 'POST', body: { source: 'device' } })).status, 200);
+});
+
 test('validasi domain menolak nilai tidak valid dan CSV mencegah formula injection', { skip }, () => {
   assert.ok(validateMeasurement({ device_id: 'x', sensor_id: 'presence', value: .5, unit: 'bool', timestamp: new Date().toISOString() }).length);
   assert.ok(validateMeasurement({ device_id: 'x', sensor_id: 'power', value: 1, unit: 'W', timestamp: '2026-11-22 12:00:00' }).length);

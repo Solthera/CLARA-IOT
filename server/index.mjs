@@ -154,6 +154,18 @@ const states = {
 };
 const deviceLinks = { sensorStation: null, espNow: null, ps4: null, gamepadSupported: false, updatedAt: null };
 
+// ── "Sedang berjalan" harus masuk akal ─────────────────────────────────────
+// Perangkat yang sudah lama tidak melapor tidak mungkin sedang berlari.
+// Status retained bisa menyimpan `running: true` dari perangkat yang kemudian
+// dimatikan; mempercayainya begitu saja mengunci /api/source dan
+// /api/sorting-plan selamanya (409 terus) tanpa jalan keluar dari UI.
+// Karena itu `running` perangkat hanya dihitung kalau perangkat memang online.
+const ONLINE_MS = 15_000;
+const deviceOnline = () => !!states.device.lastSeen
+  && Date.now() - Date.parse(states.device.lastSeen) < ONLINE_MS;
+const adaYangBerjalan = () => states.simulator.running
+  || (states.device.running && deviceOnline());
+
 // Bridge perintah baru bisa dibuat di sini karena butuh `states`.
 commandBridge = createCommandBridge({
   pool,
@@ -418,7 +430,7 @@ app.get('/api/sorting-plan', user, (req, res) => res.json(sortingPlan));
 
 app.post('/api/sorting-plan', user, admin, wrap(async (req, res) => {
   const hasPending = await scalar(pool, "SELECT id FROM commands WHERE status IN ('pending','dispatched') LIMIT 1");
-  if (Object.values(states).some(s => s.running) || hasPending)
+  if (adaYangBerjalan() || hasPending)
     return res.status(409).json({ error: 'Stop the robot and wait for pending commands first.' });
   const { blue, red, yellow, unknownPolicy } = req.body;
   if ([blue, red, yellow].some(v => typeof v !== 'string' || !v.trim() || v.trim().length > 40)
@@ -442,7 +454,7 @@ app.post('/api/source', user, admin, wrap(async (req, res) => {
   if (!['simulator', 'device'].includes(req.body.source))
     return res.status(400).json({ error: 'Invalid data source' });
   const hasPending = await scalar(pool, "SELECT id FROM commands WHERE status IN ('pending','dispatched') LIMIT 1");
-  if (Object.values(states).some(s => s.running) || hasPending)
+  if (adaYangBerjalan() || hasPending)
     return res.status(409).json({ error: 'Stop the robot and wait for pending commands before switching sources' });
   source = req.body.source;
   await query(pool,

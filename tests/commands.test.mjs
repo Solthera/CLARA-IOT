@@ -183,6 +183,7 @@ describe('handleStatus', () => {
     const hasil = await bridge.handleStatus({
       mode: 'auto', running: true, phase: 'Memilah', category: 'Merah',
       angles: [90, 45, 90, 120, 90, 60],
+      ts: Date.now(),
     });
     assert.equal(hasil.ok, true);
     assert.equal(s.device.mode, 'auto');
@@ -191,6 +192,53 @@ describe('handleStatus', () => {
     assert.equal(s.device.category, 'Merah');
     assert.deepEqual(s.device.angles, [90, 45, 90, 120, 90, 60]);
     assert.ok(s.device.lastSeen, 'lastSeen harus diisi supaya dashboard tahu online');
+  });
+
+  // Ini bug yang pernah lolos: status hampir selalu retained, dan broker
+  // mengirimkannya ulang setiap backend restart. Kalau lastSeen diisi jam
+  // server, perangkat mati tampil online lagi setiap restart.
+  test('pesan retained basi TIDAK membuat perangkat tampak online', async () => {
+    const s = states();
+    const bridge = createCommandBridge({ pool: buatPool(), mqtt: buatMqtt(), states: s });
+
+    // Status berumur 2 jam, persis seperti yang dikirim ulang broker saat boot.
+    const lama = Date.now() - 2 * 60 * 60 * 1000;
+    const hasil = await bridge.handleStatus({ phase: 'Memilah', ts: lama });
+
+    assert.equal(hasil.ok, true);
+    assert.equal(s.device.phase, 'Memilah', 'phase tetap diperbarui');
+    assert.equal(Date.parse(s.device.lastSeen), lama,
+      'lastSeen harus memakai jam perangkat, bukan jam server');
+    const umur = Date.now() - Date.parse(s.device.lastSeen);
+    assert.ok(umur > 15_000, 'harus terbaca offline, bukan online');
+  });
+
+  test('status tanpa ts tidak mengarang lastSeen', async () => {
+    const s = states();
+    const bridge = createCommandBridge({ pool: buatPool(), mqtt: buatMqtt(), states: s });
+
+    const hasil = await bridge.handleStatus({ phase: 'Siap' });
+    assert.equal(hasil.ok, true);
+    assert.equal(s.device.phase, 'Siap');
+    assert.equal(s.device.lastSeen, null,
+      'tanpa ts, perangkat tidak boleh dianggap online');
+  });
+
+  test('jam perangkat yang melompat jauh ke depan dibatasi ke jam server', async () => {
+    const s = states();
+    const bridge = createCommandBridge({ pool: buatPool(), mqtt: buatMqtt(), states: s });
+
+    await bridge.handleStatus({ ts: Date.now() + 5 * 60 * 60 * 1000 });
+    const selisih = Date.parse(s.device.lastSeen) - Date.now();
+    assert.ok(selisih < 60_000, `lastSeen tidak boleh 5 jam di masa depan (${selisih}ms)`);
+  });
+
+  test('ts sampah ditolak, tidak dianggap tanggal sah', async () => {
+    const bridge = createCommandBridge({ pool: buatPool(), mqtt: buatMqtt(), states: states() });
+    for (const ts of ['5', true, 'kemarin', {}, NaN]) {
+      const hasil = await bridge.handleStatus({ ts });
+      assert.equal(hasil.ok, false, `ts ${JSON.stringify(ts)} seharusnya ditolak`);
+    }
   });
 
   test('status tidak sah tidak mengubah state sama sekali', async () => {
@@ -209,7 +257,7 @@ describe('handleStatus', () => {
     s.device.phase = 'Memilah';
     const bridge = createCommandBridge({ pool: buatPool(), mqtt: buatMqtt(), states: s });
 
-    await bridge.handleStatus({ running: true });
+    await bridge.handleStatus({ running: true, ts: Date.now() });
     assert.equal(s.device.mode, 'auto', 'mode lama harus bertahan');
     assert.equal(s.device.phase, 'Memilah', 'phase lama harus bertahan');
     assert.equal(s.device.running, true);

@@ -49,7 +49,21 @@ export function validateStatus(body) {
     && (!Array.isArray(body.angles) || body.angles.length !== 6
       || body.angles.some(v => v !== null && (!Number.isFinite(v) || v < 0 || v > 180))))
     errors.push('angles harus berisi enam sudut 0-180 atau null');
+  if (body.ts !== undefined && parseTs(body.ts) === null)
+    errors.push('ts harus epoch milidetik atau ISO 8601');
   return errors;
+}
+
+/**
+ * Terima epoch-ms (angka) atau ISO 8601. Mengembalikan null kalau tidak sah.
+ * Tidak memakai `new Date(x)` langsung: `new Date("5")` dan `new Date(true)`
+ * menghasilkan tanggal yang tampak sah padahal sampah.
+ */
+function parseTs(value) {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return null;
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : null;
 }
 
 /** Payload kolom TEXT bisa berupa string JSON atau object. Jangan pernah melempar. */
@@ -127,7 +141,17 @@ export function createCommandBridge({ pool, mqtt, states, log = () => {}, now = 
   /**
    * Status retained dari ESP2. Disimpan ke state di memori supaya
    * /api/dashboard tidak perlu menunggu perangkat mengirim ulang.
-   * Status ini juga yang membuat tombol tahu perangkat online atau tidak.
+   *
+   * PENTING soal `ts`: pesan status hampir selalu retained, dan broker
+   * mengirimkannya ULANG setiap kali backend restart. Kalau `lastSeen` diisi
+   * `new Date()` (jam server), perangkat yang sudah mati berjam-jam akan tampil
+   * "online" lagi setiap restart — dashboard berbohong justru saat paling
+   * dibutuhkan. Karena itu `lastSeen` memakai jam PERANGKAT (`ts`); pesan
+   * basi akan terbaca sebagai perangkat offline, yang memang benar.
+   *
+   * Kalau `ts` tidak ada, status tetap diterima untuk pembaruan phase/mode,
+   * tetapi `lastSeen` TIDAK disentuh — lebih baik perangkat tampak offline
+   * daripada tampak online karena asumsi.
    */
   async function handleStatus(body) {
     const errors = validateStatus(body);
@@ -138,8 +162,15 @@ export function createCommandBridge({ pool, mqtt, states, log = () => {}, now = 
     const s = states.device;
     for (const key of ['mode', 'running', 'phase', 'category', 'angles'])
       if (body[key] !== undefined) s[key] = body[key];
-    s.lastSeen = now().toISOString();
-    return { ok: true };
+
+    if (body.ts !== undefined) {
+      const ms = parseTs(body.ts);
+      // Jam perangkat yang melompat ke masa depan akan membuat perangkat
+      // tampak online selamanya. Batasi ke waktu server.
+      const maju = ms - now().getTime();
+      s.lastSeen = new Date(maju > 60_000 ? now().getTime() : ms).toISOString();
+    }
+    return { ok: true, online: !!s.lastSeen };
   }
 
   async function onMessage(topic, body) {
