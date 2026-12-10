@@ -560,6 +560,57 @@ app.get('/api/rfid/taps', user, wrap(async (req, res) => {
   })));
 }));
 
+// ── Pembacaan warna mentah (tabel detections) ───────────────────────────────
+// Kenapa endpoint terpisah dari /api/history:
+//   measurements menyimpan SATU angka per baris (time series), sedangkan
+//   detections menyimpan TRIPLET RGB + hasil klasifikasi per objek.
+// Mengubah triplet jadi tiga baris measurements akan memaksa grafik menebak
+// baris mana milik objek yang sama. Tabelnya sudah ada sejak migrasi 005,
+// tapi sampai sekarang tidak pernah bisa dibaca dari web.
+app.get('/api/detections', user, wrap(async (req, res) => {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
+  const since = Number(req.query.since);
+  const useSince = Number.isInteger(since) && since >= 0;
+
+  const rows = useSince
+    ? (await query(pool,
+        `SELECT id, device_id, ts, red, green, blue, color_raw, color_bin, exposure
+           FROM detections WHERE id > $1 ORDER BY id DESC LIMIT $2`, [since, limit])).reverse()
+    : await query(pool,
+        `SELECT id, device_id, ts, red, green, blue, color_raw, color_bin, exposure
+           FROM detections ORDER BY id DESC LIMIT $1`, [limit]);
+
+  // Ringkasan dihitung di SQL atas SELURUH rentang, bukan hanya `limit` baris
+  // terakhir. Tanpa ini, angka "BIRU 108 vs PUTIH 79" akan berubah setiap kali
+  // pengguna mengganti limit — laporan yang tidak bisa dipercaya.
+  //
+  // Jendela BAWAAN 7 hari, bukan "hari ini": sesi pengambilan data sering
+  // terjadi beberapa hari lalu, dan ringkasan yang kosong akan menyesatkan
+  // saat asistensi ("tidak ada data" padahal ada 210 baris).
+  const days = Math.min(Math.max(Number(req.query.days) || 7, 1), 90);
+  const sejak = new Date(Date.now() - days * 86400000);
+
+  const ringkas = await query(pool,
+    `SELECT color_raw, color_bin, count(*)::int AS n
+       FROM detections WHERE ts >= $1 GROUP BY color_raw, color_bin
+      ORDER BY n DESC`, [sejak]);
+
+  const jenuh = Number(await scalar(pool,
+    `SELECT count(*) FROM detections WHERE ts >= $1 AND red = 255 AND green = 255 AND blue = 255`,
+    [sejak]) || 0);
+  const total = Number(await scalar(pool,
+    'SELECT count(*) FROM detections WHERE ts >= $1', [sejak]) || 0);
+
+  res.json({
+    rows: rows.map(r => ({
+      id: r.id, deviceId: r.device_id, ts: r.ts,
+      r: r.red, g: r.green, b: r.blue,
+      colorRaw: r.color_raw, colorBin: r.color_bin, exposure: r.exposure,
+    })),
+    window: { days, total, saturated: jenuh, classes: ringkas },
+  });
+}));
+
 // ── Perintah ────────────────────────────────────────────────────────────────
 app.post('/api/commands', user, admin, wrap(async (req, res) => {
   const { type, payload = {} } = req.body;

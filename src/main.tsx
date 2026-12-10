@@ -63,6 +63,7 @@ import { AccountPage, NotificationsPage, CyclesPage, ThemeToggle } from './featu
 import { RfidPage } from './rfid';
 import './interface.css';
 import { Operations, RobotControls, Network } from './robot';
+import { ColorMonitor } from './color-monitor';
 import { colorName, cycleResult } from './words';
 
 type IconType = typeof Activity;
@@ -1773,27 +1774,27 @@ function Loading() {
 function SensorWorkspace(props: PageProps) {
   const location = useLocation();
   const section = location.pathname.split("/")[2];
+
+  // Halaman warna punya visual sendiri (sebaran RGB per kelas) karena
+  // pertanyaan yang muncul saat asistensi bukan "berapa nilainya" melainkan
+  // "apakah kelasnya terpisah". Time series merah/hijau/biru tidak bisa
+  // menjawab itu — tiga grafik terpisah menyembunyikan tumpang tindih.
+  if (section === "color") return <ColorMonitor />;
+
   const configuration =
-    section === "color"
+    section === "gripper"
       ? {
-          title: "Color & box detection",
-          metric: "red",
-          keys: ["red", "green", "blue", "presence"],
-          icon: Palette,
+          title: "Grip force",
+          metric: "grip_force",
+          keys: ["grip_force"],
+          icon: Fingerprint,
         }
-      : section === "gripper"
-        ? {
-            title: "Grip force",
-            metric: "grip_force",
-            keys: ["grip_force"],
-            icon: Fingerprint,
-          }
-        : {
-            title: "Power & energy",
-            metric: "power",
-            keys: ["voltage", "current", "power", "energy"],
-            icon: Zap,
-          };
+      : {
+          title: "Power & energy",
+          metric: "power",
+          keys: ["voltage", "current", "power", "energy"],
+          icon: Zap,
+        };
   return (
     <>
       {!section ? (

@@ -1,0 +1,72 @@
+/* ── Visual sensor warna ────────────────────────────────────────────────────
+   Dipakai untuk asistensi: memperlihatkan apakah kelas warna benar-benar
+   terpisah, bukan sekadar menampilkan angka rata-rata. */
+
+.monitor-actions { display: flex; align-items: flex-end; gap: 10px; }
+.monitor-range { display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--secondary); }
+.monitor-range select { min-width: 110px; }
+
+.monitor-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  margin-bottom: 20px;
+  padding: 20px 0;
+}
+.monitor-stats > div { padding: 0 22px; border-right: 1px solid var(--line); }
+.monitor-stats > div:last-child { border: 0; }
+.monitor-stats span { display: block; color: var(--secondary); font-size: 12px; margin-bottom: 10px; }
+.monitor-stats strong { font-size: 27px; font-weight: 550; font-variant-numeric: tabular-nums; letter-spacing: -1px; }
+.monitor-stats small { font-size: 11px; color: var(--secondary); margin-left: 6px; font-weight: 400; }
+.monitor-stats .warn strong { color: var(--warning); }
+
+.class-bars { display: flex; flex-direction: column; gap: 18px; }
+.class-bar { display: flex; flex-direction: column; gap: 7px; }
+.class-bar-head { display: flex; align-items: center; gap: 9px; font-size: 12px; }
+.class-bar-head strong { font-size: 12px; }
+.class-avg { margin-left: auto; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+.class-bar-track {
+  position: relative;
+  height: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.bar-range { position: absolute; top: 0; bottom: 0; opacity: .75; border-radius: 3px; }
+.bar-median { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--text); }
+.bar-zero { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--secondary); opacity: .6; }
+
+.class-bar-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.color-dot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid #ffffff22;
+  vertical-align: -1px;
+  flex-shrink: 0;
+}
+.color-dot.large { width: 30px; height: 22px; border-radius: 4px; }
+td .color-dot { margin-right: 5px; }
+
+@media (max-width: 900px) {
+  .monitor-stats { grid-template-columns: 1fr 1fr; gap: 18px 0; }
+  .monitor-stats > div:nth-child(2) { border: 0; }
+}
+@media (max-width: 600px) {
+  .page-heading { flex-wrap: wrap; }
+  .monitor-actions { width: 100%; justify-content: space-between; }
+  .monitor-stats strong { font-size: 22px; }
+  .class-avg { display: none; }
+}
