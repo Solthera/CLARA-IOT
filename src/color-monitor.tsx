@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Palette, RefreshCw } from 'lucide-react';
 import { api, time } from './api';
+import './refinements.css';
 import './color-monitor.css';
 
 type Detection = {
@@ -44,6 +45,10 @@ const blueness = (d: Detection) => d.b - d.r;
 
 export function ColorMonitor() {
   const [days, setDays] = useState(7);
+  // 10 baris bawaan: cukup untuk dibaca sekilas saat asistensi, dan tabel
+  // 210 baris sekaligus membuat halaman ini terasa seperti dump data.
+  const [perPage, setPerPage] = useState(10);
+  const [page, setPage] = useState(1);
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -58,6 +63,18 @@ export function ColorMonitor() {
   }, [days]);
 
   useEffect(() => { void load(); }, [load]);
+  // Ganti jendela waktu = kumpulan data berbeda; halaman harus kembali ke awal,
+  // kalau tidak pengguna mendarat di halaman 8 dari data yang hanya punya 2.
+  useEffect(() => { setPage(1); }, [days]);
+
+  // API mengembalikan urutan TERBARU dulu (ORDER BY id DESC), lalu `.reverse()`
+  // di endpoint hanya untuk mode `since`. Di sini jangan dibalik lagi:
+  // versi sebelumnya memakai `.slice().reverse()` sehingga tabel berjudul
+  // "Latest readings" justru menampilkan yang PALING LAMA.
+  const totalPages = data ? Math.max(1, Math.ceil(data.rows.length / perPage)) : 1;
+  const pageNow = Math.min(page, totalPages);
+  const firstIndex = (pageNow - 1) * perPage;
+  const pageRows = data ? data.rows.slice(firstIndex, firstIndex + perPage) : [];
 
   // Kelompokkan per kelas, urut dari yang paling sering muncul.
   const perKelas = useMemo(() => {
@@ -201,8 +218,14 @@ export function ColorMonitor() {
       <section className="panel">
         <div className="panel-head">
           <div><h2>Latest readings</h2>
-            <p>Swatch shows the actual RGB sent by the device, not the label.</p>
+            <p>Newest first. Swatch shows the actual RGB sent by the device, not the label.</p>
           </div>
+          <label className="monitor-range">
+            Show
+            <select value={perPage} onChange={e => { setPerPage(Number(e.target.value)); setPage(1); }}>
+              {[10, 25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
         </div>
         <div className="table-wrap">
           <table>
@@ -211,7 +234,7 @@ export function ColorMonitor() {
               <th>Class sent</th><th>Sorting bin</th><th>Exposure</th>
             </tr></thead>
             <tbody>
-              {data.rows.slice().reverse().slice(0, 40).map(d => <tr key={d.id}>
+              {pageRows.map(d => <tr key={d.id}>
                 <td>{time(d.ts)}</td>
                 <td><span className="color-dot large"
                   style={{ background: `rgb(${d.r},${d.g},${d.b})` }}/></td>
@@ -225,6 +248,18 @@ export function ColorMonitor() {
           </table>
         </div>
         {!data.rows.length && <div className="empty"><Palette size={22}/>No readings in this window.</div>}
+        {totalPages > 1 && <div className="pagination">
+          <button className="button" disabled={pageNow === 1} onClick={() => setPage(Math.max(1, pageNow - 1))}>
+            Previous
+          </button>
+          <span>{pageNow} / {totalPages}</span>
+          <button className="button" disabled={pageNow >= totalPages} onClick={() => setPage(Math.min(totalPages, pageNow + 1))}>
+            Next
+          </button>
+        </div>}
+        {data.rows.length > 0 && <p className="inline-note">
+          Showing {firstIndex + 1}–{Math.min(firstIndex + perPage, data.rows.length)} of {data.rows.length} readings in this window.
+        </p>}
       </section>
     </>}
   </>;
