@@ -20,7 +20,8 @@ Legenda: `[ ]` belum · `[~]` sedang jalan · `[x]` selesai + terverifikasi · `
 | **Fase 0 — spike WAN** | `[x]` | **LULUS**: wss lewat CF Tunnel tembus dari server, browser, dan jaringan luar |
 | Blocker deploy publik (3 hal) | `[x]` | **SELESAI 9 Des** — origin env, cookie Lax+Secure, kredensial dihapus |
 | Database (Postgres) | `[x]` | **SELESAI** — Postgres 17, SQLite dihapus, tes 8/8 |
-| Transport perangkat (MQTT) | `[ ]` | broker + tunnel siap; backend BELUM punya klien MQTT |
+| Transport perangkat (MQTT) | `[~]` | klien MQTT + collector RFID jalan; telemetri ESP2 belum |
+| RFID (kartu, log tap, ACL) | `[x]` | **SELESAI 10 Des** — 16 tes unit, 7/7 tes ACL, dedupe terbukti |
 | Broker + tunnel | `[x]` | mosquitto :1883+:9001 (localhost) + `wss://mqtt.farelfirdaus.site` + `https://clara.farelfirdaus.site` |
 | Firmware ESP1 (station) | `[ ]` | belum ada kode |
 | Firmware ESP2 (robot+gateway) | `[ ]` | belum ada kode |
@@ -151,11 +152,16 @@ Alasannya: itu mengubah kontrak API dan frontend; jangan digabung dengan penggan
 Bukti selesai: `mosquitto_pub` event palsu → masuk DB + tampil di dashboard;
 `POST /api/commands` berubah `pending→dispatched→completed` saat ACK palsu dikirim.
 
-- [ ] `server/mqtt/client.mjs`: satu koneksi, reconnect backoff eksponensial, keepalive 30 s
+- [x] `server/mqtt/client.mjs`: satu koneksi, reconnect backoff eksponensial, keepalive 30 s
 - [ ] `server/mqtt/collector.mjs`: subscribe `clara/+/event|telemetry|status|ack`,
       buffer, flush 1 s / 500 baris, `ON CONFLICT (event_id) DO NOTHING`
 - [ ] `server/mqtt/commands.mjs`: `rid` lifecycle, timeout 30 s
 - [ ] `POST /api/commands` → INSERT `commands` + publish `clara/esp2/cmd`
+- [x] `server/mqtt/rfid.mjs`: collector tap RFID + balasan `clara/esp1/rfid/result`
+- [x] Tabel `rfid_cards` + `rfid_taps` (migrasi 004), dedupe `(device_id, rid)`
+- [x] Endpoint `/api/rfid/cards` (GET/POST/PATCH/DELETE) + `/api/rfid/taps`
+- [x] User broker `esp1` + ACL (7/7 tes isolasi lulus)
+- [ ] `/api/health` melaporkan `mqtt` ✓ (sudah) — tambah `queue` saat perintah nyata
 - [ ] `GET /api/dashboard` baca state dari **retained** `clara/esp2/status`
 - [ ] `/api/health` melaporkan `{db, mqtt, queue}`
 

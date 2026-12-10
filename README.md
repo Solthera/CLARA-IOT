@@ -185,6 +185,7 @@ Manual commands and autonomous behavior work in simulation. PS4 input preview us
 | `docs/RENCANA-ARSITEKTUR.md` | **rencana aktif** — MQTT, PostgreSQL, ESP-NOW, WAN |
 | `docs/RENCANA-PERBAIKAN-WEB.md` | **rencana aktif** — fase A–F refactor web |
 | `docs/CONTROL-AND-SORTING.md` | aturan sortir & topologi; sudah diperbarui (ESP1/ESP2) |
+| `docs/RFID-MQTT.md` | **baru** — alur RFID lewat MQTT, skema, API, cara uji tanpa hardware |
 | `docs/ESP32-API.md` | **warisan** HTTP polling; pemetaan ke kontrak MQTT di bagian akhir |
 | `docs/KETENTUAN.md` | pemetaan ketentuan UAS |
 | `docs/PROGRES-DAN-LANJUTAN.md` | log progres + pekerjaan lanjutan |

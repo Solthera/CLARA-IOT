@@ -6,6 +6,16 @@
 # Sebelumnya hanya `write`, sehingga backend tidak bisa berlangganan topik
 # health-nya sendiri (ketahuan dari local-check.sh §6).
 
+# ESP1 = stasiun sensor (3x TCS34725, 3x IR lajur, RC522 RFID).
+# Menulis data sensornya sendiri, membaca perintah + balasan RFID miliknya.
+user esp1
+topic write clara/esp1/status
+topic write clara/esp1/telemetry
+topic write clara/esp1/event
+topic write clara/esp1/rfid
+topic read  clara/esp1/cmd
+topic read  clara/esp1/rfid/result
+
 # ESP2 = robot + gateway. Satu-satunya uplink dari kampus.
 user esp2
 topic write clara/esp2/status
@@ -26,6 +36,14 @@ topic read  clara/esp2/ack
 topic write clara/esp2/cmd
 topic read  clara/backend/health
 topic write clara/backend/health
+
+# ESP1: baca data sensor, tulis balasan RFID + perintah.
+topic read  clara/esp1/status
+topic read  clara/esp1/telemetry
+topic read  clara/esp1/event
+topic read  clara/esp1/rfid
+topic write clara/esp1/rfid/result
+topic write clara/esp1/cmd
 
 # Catatan: backend SENGAJA tidak boleh menulis clara/esp2/# (selain cmd).
 # Status dan telemetri hanya boleh datang dari perangkat itu sendiri.

@@ -17,12 +17,21 @@ SECRETS=".secrets.txt"
 
 if [ -f "$SECRETS" ]; then
   echo "→ $SECRETS sudah ada, memakai password yang tersimpan."
+  # Tambahkan kredensial esp1 kalau file dibuat sebelum ESP1 ada (idempoten).
+  if ! grep -q '^MQTT_ESP1_PASS=' "$SECRETS"; then
+    echo "→ Menambahkan kredensial esp1 ke $SECRETS (file versi lama)."
+    ESP1_PASS=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-28)
+    printf 'MQTT_ESP1_USER=esp1\nMQTT_ESP1_PASS=%s\n' "$ESP1_PASS" >> "$SECRETS"
+  fi
 else
+  ESP1_PASS=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-28)
   ESP2_PASS=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-28)
   BACKEND_PASS=$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-28)
   cat > "$SECRETS" <<EOF
 # Password MQTT CLARA — dibuat $(date -Iseconds)
 # JANGAN commit file ini. Regenerate: hapus file lalu jalankan setup.sh lagi.
+MQTT_ESP1_USER=esp1
+MQTT_ESP1_PASS=$ESP1_PASS
 MQTT_ESP2_USER=esp2
 MQTT_ESP2_PASS=$ESP2_PASS
 MQTT_BACKEND_USER=backend
@@ -36,6 +45,8 @@ fi
 source "$SECRETS"
 
 # `set -u` + variabel yang mungkin belum ada di file lama
+: "${MQTT_ESP1_USER:?MQTT_ESP1_USER tidak ada di .secrets.txt}"
+: "${MQTT_ESP1_PASS:?MQTT_ESP1_PASS tidak ada di .secrets.txt}"
 : "${MQTT_ESP2_USER:?MQTT_ESP2_USER tidak ada di .secrets.txt}"
 : "${MQTT_ESP2_PASS:?MQTT_ESP2_PASS tidak ada di .secrets.txt}"
 : "${MQTT_BACKEND_USER:?MQTT_BACKEND_USER tidak ada di .secrets.txt}"
@@ -50,7 +61,8 @@ mk() { # flag user pass ; -c hanya pada pemanggilan pertama
     mosquitto_passwd $flag -b /work/passwd "$user" "$pass" >/dev/null
 }
 
-mk -c "$MQTT_ESP2_USER"    "$MQTT_ESP2_PASS"
+mk -c "$MQTT_ESP1_USER"    "$MQTT_ESP1_PASS"
+mk ""  "$MQTT_ESP2_USER"    "$MQTT_ESP2_PASS"
 mk ""  "$MQTT_BACKEND_USER" "$MQTT_BACKEND_PASS"
 
 # File dibuat sebagai root di dalam container → samakan dengan user mosquitto

@@ -40,6 +40,42 @@ export function validateCommand(type, payload = {}, state = {}) {
   if (type === 'mode' && state.running) return 'Stop the robot before switching modes';
   return null;
 }
+// ── RFID ────────────────────────────────────────────────────────────────────
+// UID dari RC522 datang dalam berbagai format: "AA:BB:CC:DD" (firmware ESP1),
+// "aa-bb-cc-dd", atau "AABBCCDD". Semua dinormalkan ke huruf besar tanpa
+// pemisah supaya kartu yang sama tidak terdaftar dua kali.
+// Mengembalikan null kalau tidak valid — pemanggil wajib memeriksa ini.
+export function normUid(input) {
+  const raw = String(input ?? '').replace(/[^0-9a-fA-F]/g, '').toUpperCase();
+  if (!/^[0-9A-F]{4,32}$/.test(raw) || raw.length % 2 !== 0) return null;
+  return raw;
+}
+
+// Format tampilan: AABBCCDD → AA:BB:CC:DD
+export const prettyUid = uid => (uid.match(/../g) || []).join(':');
+
+// Keputusan akses. Sengaja fungsi murni supaya bisa diuji tanpa DB.
+//   card = baris rfid_cards atau null
+// Mengembalikan { result, label } dengan result ∈ granted|denied|unknown|inactive
+export function decideTap(card) {
+  if (!card) return { result: 'unknown', label: '' };
+  if (!card.active) return { result: 'inactive', label: card.label || '' };
+  return { result: 'granted', label: card.label || '' };
+}
+
+// Validasi payload RFID dari perangkat.
+// MQTT tidak punya HTTP 400, jadi validasi ini satu-satunya penjaga.
+export function validateRfidPayload(body) {
+  const errors = [];
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return ['payload harus object'];
+  if (!Number.isInteger(body.rid) || body.rid < 1) errors.push('rid harus bilangan bulat positif');
+  if (!normUid(body.uid)) errors.push('uid tidak valid (hex 4-32 digit)');
+  if (body.ts !== undefined && !Number.isFinite(Number(body.ts))) errors.push('ts harus angka');
+  const dev = body.device_id;
+  if (dev !== undefined && !/^[A-Za-z0-9_-]{1,64}$/.test(String(dev))) errors.push('device_id tidak valid');
+  return errors;
+}
+
 export function csvCell(value) {
   let text = String(value ?? '');
   if (/^[=+@\-\t\r]/.test(text)) text = "'" + text;

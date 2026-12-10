@@ -8,7 +8,9 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, APP_URL, one, query, scalar, tx, ts } from './db/pool.mjs';
-import { METRICS, PERIODS, PHASES, BOX_COLORS, ACCEPTED_COLORS, validateMeasurement, validateCommand, csvCell } from './domain.mjs';
+import { METRICS, PERIODS, PHASES, BOX_COLORS, ACCEPTED_COLORS, validateMeasurement, validateCommand, csvCell, normUid, prettyUid } from './domain.mjs';
+import { createMqttClient } from './mqtt/client.mjs';
+import { createRfidCollector, TOPICS as MQTT_TOPICS } from './mqtt/rfid.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -20,6 +22,22 @@ const tokenPath = path.join(dataDir, 'device-token.txt');
 const deviceToken = process.env.DEVICE_TOKEN
   || (existsSync(tokenPath) ? readFileSync(tokenPath, 'utf8').trim() : randomBytes(32).toString('hex'));
 if (!process.env.DEVICE_TOKEN && !existsSync(tokenPath)) writeFileSync(tokenPath, deviceToken);
+
+// ── MQTT ────────────────────────────────────────────────────────────────────
+// Backend menjadi satu-satunya pihak yang menjawab tap RFID dari ESP1.
+// Kalau MQTT_PASSWORD belum diisi, server tetap jalan (halaman web tidak
+// ikut mati) tapi perangkat akan menerima "tidak terjangkau".
+let mqtt = null;
+const rfidCollector = createRfidCollector({ pool, mqtt: { publish: (t, b) => mqtt?.publish(t, b) } });
+
+if (process.env.MQTT_PASSWORD) {
+  mqtt = createMqttClient({
+    onConnect: () => rfidCollector.topics.forEach(t => mqtt.subscribe(t)),
+    onMessage: rfidCollector.onMessage,
+  });
+} else {
+  console.warn('[mqtt] MQTT_PASSWORD belum diisi — collector RFID tidak aktif.');
+}
 
 const app = express();
 app.disable('x-powered-by');
@@ -152,7 +170,12 @@ const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch
 // ── Health ──────────────────────────────────────────────────────────────────
 app.get('/api/health', wrap(async (req, res) => {
   const dbOk = await scalar(pool, 'SELECT 1');
-  res.json({ ok: dbOk === 1, service: 'CLARA', database: 'PostgreSQL' });
+  res.json({
+    ok: dbOk === 1,
+    service: 'CLARA',
+    database: 'PostgreSQL',
+    mqtt: mqtt ? (mqtt.state.connected ? 'connected' : 'offline') : 'disabled',
+  });
 }));
 
 // ── Auth ────────────────────────────────────────────────────────────────────
@@ -390,6 +413,87 @@ app.post('/api/source', user, admin, wrap(async (req, res) => {
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [source]);
   log(source, 'info', 'Data source changed', `Selected by ${req.user.username}`);
   res.json({ source });
+}));
+
+// ── RFID: daftar kartu (admin) ──────────────────────────────────────────────
+// Kartu didaftarkan lewat web, BUKAN lewat firmware. Firmware ESP1 sengaja
+// tidak menyimpan daftar kartu, supaya mencabut akses tidak perlu flashing ulang
+// dan supaya UID tidak tersebar di kode yang di-commit.
+app.get('/api/rfid/cards', user, wrap(async (req, res) => {
+  const rows = await query(pool,
+    `SELECT c.uid, c.label, c.role, c.active, c.created_at, c.last_seen,
+            (SELECT count(*) FROM rfid_taps t WHERE t.uid = c.uid) AS taps
+       FROM rfid_cards c ORDER BY c.label, c.uid`);
+  res.json(rows.map(r => ({
+    uid: prettyUid(r.uid), label: r.label, role: r.role, active: r.active,
+    createdAt: r.created_at, lastSeen: r.last_seen, taps: Number(r.taps),
+  })));
+}));
+
+app.post('/api/rfid/cards', user, admin, wrap(async (req, res) => {
+  const uid = normUid(req.body?.uid);
+  if (!uid) return res.status(400).json({ error: 'UID tidak valid (hex 4–32 digit)' });
+  const label = String(req.body?.label ?? '').trim();
+  if (!label) return res.status(400).json({ error: 'Label wajib diisi' });
+  if (label.length > 80) return res.status(400).json({ error: 'Label maksimal 80 karakter' });
+  const role = req.body?.role ?? 'operator';
+  if (!['admin', 'operator', 'viewer'].includes(role)) return res.status(400).json({ error: 'Role tidak valid' });
+
+  const row = await one(pool,
+    `INSERT INTO rfid_cards (uid, label, role, created_by) VALUES ($1,$2,$3,$4)
+     ON CONFLICT (uid) DO UPDATE SET label = EXCLUDED.label, role = EXCLUDED.role, active = true
+     RETURNING uid, label, role, active`,
+    [uid, label, role, req.user.id]);
+  log('device', 'info', 'Kartu RFID didaftarkan', `${req.user.username} · ${prettyUid(uid)} · ${label}`);
+  res.status(201).json({ uid: prettyUid(row.uid), label: row.label, role: row.role, active: row.active });
+}));
+
+app.patch('/api/rfid/cards/:uid', user, admin, wrap(async (req, res) => {
+  const uid = normUid(req.params.uid);
+  if (!uid) return res.status(400).json({ error: 'UID tidak valid' });
+  const row = await one(pool, 'SELECT uid FROM rfid_cards WHERE uid = $1', [uid]);
+  if (!row) return res.status(404).json({ error: 'Kartu tidak ditemukan' });
+
+  const sets = [], params = [uid];
+  if (req.body?.active !== undefined) {
+    if (typeof req.body.active !== 'boolean') return res.status(400).json({ error: 'active harus boolean' });
+    params.push(req.body.active); sets.push(`active = $${params.length}`);
+  }
+  if (req.body?.label !== undefined) {
+    const label = String(req.body.label).trim();
+    if (!label || label.length > 80) return res.status(400).json({ error: 'Label 1–80 karakter' });
+    params.push(label); sets.push(`label = $${params.length}`);
+  }
+  if (req.body?.role !== undefined) {
+    if (!['admin', 'operator', 'viewer'].includes(req.body.role)) return res.status(400).json({ error: 'Role tidak valid' });
+    params.push(req.body.role); sets.push(`role = $${params.length}`);
+  }
+  if (!sets.length) return res.status(400).json({ error: 'Tidak ada yang diubah' });
+
+  const updated = await one(pool,
+    `UPDATE rfid_cards SET ${sets.join(', ')} WHERE uid = $1
+     RETURNING uid, label, role, active`, params);
+  log('device', 'info', 'Kartu RFID diubah', `${req.user.username} · ${prettyUid(uid)}`);
+  res.json({ uid: prettyUid(updated.uid), label: updated.label, role: updated.role, active: updated.active });
+}));
+
+app.delete('/api/rfid/cards/:uid', user, admin, wrap(async (req, res) => {
+  const uid = normUid(req.params.uid);
+  if (!uid) return res.status(400).json({ error: 'UID tidak valid' });
+  const row = await one(pool, 'DELETE FROM rfid_cards WHERE uid = $1 RETURNING uid', [uid]);
+  if (!row) return res.status(404).json({ error: 'Kartu tidak ditemukan' });
+  log('device', 'warning', 'Kartu RFID dihapus', `${req.user.username} · ${prettyUid(uid)}`);
+  res.json({ ok: true });
+}));
+
+app.get('/api/rfid/taps', user, wrap(async (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 50, 200);
+  const rows = await query(pool,
+    `SELECT ts, uid, device_id, result, label FROM rfid_taps
+      ORDER BY ts DESC LIMIT $1`, [limit]);
+  res.json(rows.map(r => ({
+    ts: r.ts, uid: prettyUid(r.uid), deviceId: r.device_id, result: r.result, label: r.label,
+  })));
 }));
 
 // ── Perintah ────────────────────────────────────────────────────────────────
@@ -744,6 +848,7 @@ const server = app.listen(Number(process.env.PORT || 3001), process.env.HOST || 
 
 async function shutdown() {
   clearInterval(timer);
+  await mqtt?.end().catch(() => {});
   server.close(async () => {
     await pool.end().catch(() => {});
     process.exit(0);
