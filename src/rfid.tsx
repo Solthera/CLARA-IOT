@@ -7,8 +7,8 @@
 //   atas  = daftar putih (siapa yang boleh)
 //   bawah = log tap (apa yang benar-benar terjadi, termasuk penolakan)
 // Tanpa log, halaman ini hanya form; dengan log, ini alat audit.
-import { useCallback, useEffect, useState } from 'react';
-import { CreditCard, RefreshCw, Trash2, UserPlus, ShieldAlert, ShieldCheck, Clock } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CreditCard, RefreshCw, Trash2, UserPlus, ShieldAlert, ShieldCheck, Clock, Radio, Square } from 'lucide-react';
 import { api, time } from './api';
 import './refinements.css';
 import './rfid.css';
@@ -24,6 +24,7 @@ type Card = {
 };
 
 type Tap = {
+  id: number;
   ts: string;
   uid: string;
   deviceId: string;
@@ -56,6 +57,77 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
   const [uid, setUid] = useState('');
   const [label, setLabel] = useState('');
   const [role, setRole] = useState('operator');
+
+  // ── Mode enroll: dengarkan tap berikutnya ────────────────────────────────
+  // Bukan WebSocket/SSE: endpoint tap sudah ada dan poll 1,5 detik cukup untuk
+  // satu tap. SSE akan menambah koneksi yang harus djaga hidup lewat
+  // cloudflared, sementara ini hanya berjalan selama beberapa detik sekali pakai.
+  const [listening, setListening] = useState(false);
+  const [listenNote, setListenNote] = useState('');
+  const sinceRef = useRef<number>(0);
+  const timerRef = useRef<number | null>(null);
+  const deadlineRef = useRef<number>(0);
+  const labelInputRef = useRef<HTMLInputElement>(null);
+
+  const stopListen = useCallback((note?: string) => {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setListening(false);
+    if (note !== undefined) setListenNote(note);
+  }, []);
+
+  const startListen = useCallback(async () => {
+    setError(''); setMessage('');
+    setListenNote('Waiting for a card — tap it on the reader now…');
+    try {
+      // Titik mulai = tap terakhir yang SUDAH ada. Tanpa ini, tap lama akan
+      // langsung mengisi field dan admin mengira kartu baru terbaca.
+      const recent = await api<Tap[]>('/rfid/taps?limit=1');
+      sinceRef.current = recent.length ? recent[0].id : 0;
+    } catch (e) {
+      setListenNote('');
+      setError((e as Error).message);
+      return;
+    }
+
+    setListening(true);
+    deadlineRef.current = Date.now() + 30_000;
+
+    timerRef.current = window.setInterval(async () => {
+      if (Date.now() > deadlineRef.current) {
+        stopListen('No card detected in 30 seconds. Try again.');
+        return;
+      }
+      try {
+        const fresh = await api<Tap[]>(`/rfid/taps?since=${sinceRef.current}&limit=5`);
+        if (!fresh.length) return;
+        // Ambil tap terakhir kalau beberapa kartu ditempel beruntun; itulah
+        // kartu yang sedang dipegang admin.
+        const tap = fresh[fresh.length - 1];
+        sinceRef.current = tap.id;
+        setUid(tap.uid);
+        stopListen(`Card detected: ${tap.uid}`);
+
+        const known = cards.find(c => c.uid === tap.uid);
+        if (known) {
+          setListenNote(`Card detected: ${tap.uid} — already registered as "${known.label}".`);
+        } else {
+          setListenNote(`Card detected: ${tap.uid}. Enter the holder name and save.`);
+        }
+        labelInputRef.current?.focus();
+      } catch {
+        // Gagal sekali tidak menghentikan pendengaran; coba lagi di tick berikutnya.
+      }
+    }, 1500);
+  }, [cards, stopListen]);
+
+  // Hentikan polling saat komponen dilepas, kalau tidak interval terus jalan
+  // memanggil API setelah halaman ditinggalkan.
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearInterval(timerRef.current);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -96,6 +168,8 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
 
   async function addCard(e: React.FormEvent) {
     e.preventDefault();
+    stopListen();          // hentikan pendengaran setelah kartu tersimpan
+    setListenNote('');
     await act(async () => {
       await api('/rfid/cards', {
         method: 'POST',
@@ -149,19 +223,31 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
           <div className="rfid-fields">
             <label>
               Card UID
-              <input
-                value={uid}
-                onChange={e => setUid(e.target.value)}
-                placeholder="AA:BB:CC:DD"
-                maxLength={40}
-                required
-                spellCheck={false}
-              />
+              <div className="rfid-uid-row">
+                <input
+                  value={uid}
+                  onChange={e => setUid(e.target.value)}
+                  placeholder="AA:BB:CC:DD"
+                  maxLength={40}
+                  required
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className={`button ${listening ? 'danger' : ''}`}
+                  onClick={() => (listening ? stopListen('Listening stopped.') : void startListen())}
+                  disabled={busy}
+                  title={listening ? 'Stop listening' : 'Read the next card tap automatically'}
+                >
+                  {listening ? <><Square size={13} /> Stop</> : <><Radio size={13} /> Listen</>}
+                </button>
+              </div>
               <small>Accept whatever format the reader prints — colons, dashes, or none.</small>
             </label>
             <label>
               Holder name
               <input
+                ref={labelInputRef}
                 value={label}
                 onChange={e => setLabel(e.target.value)}
                 placeholder="Farel"
@@ -181,6 +267,12 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
               {busy ? 'Saving…' : 'Register card'}
             </button>
           </div>
+          <p className="rfid-hint">
+            <Radio size={14} />
+            {listening
+              ? 'Listening — tap the card on the reader. The UID fills in automatically.'
+              : listenNote || 'Press Listen to read the next card automatically, or type the UID by hand.'}
+          </p>
           <p className="rfid-hint">
             Tip: don't know the UID yet? Tap the card on the reader while the
             device is running — it appears in the activity log below as

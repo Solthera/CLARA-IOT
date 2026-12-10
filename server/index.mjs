@@ -488,11 +488,26 @@ app.delete('/api/rfid/cards/:uid', user, admin, wrap(async (req, res) => {
 
 app.get('/api/rfid/taps', user, wrap(async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 50, 200);
-  const rows = await query(pool,
-    `SELECT ts, uid, device_id, result, label FROM rfid_taps
-      ORDER BY ts DESC LIMIT $1`, [limit]);
+  // `since` dipakai mode enroll: browser mencatat id tap terakhir, lalu memantau
+  // tap yang lebih baru. Tanpa id, UI tidak bisa membedakan tap lama dari baru.
+  const since = Number(req.query.since);
+  const useSince = Number.isInteger(since) && since >= 0;
+
+  const rows = useSince
+    // DESC lalu dibalik: kalau ada lebih banyak tap baru daripada `limit`,
+    // yang diambil harus yang TERBARU (kartu yang barusan ditempel), bukan
+    // yang paling lama. Dengan ASC + LIMIT, tap ke-6 dan seterusnya hilang dan
+    // UI justru mengisi UID dari tap yang sudah lewat.
+    ? (await query(pool,
+        `SELECT id, ts, uid, device_id, result, label FROM rfid_taps
+          WHERE id > $1 ORDER BY id DESC LIMIT $2`, [since, limit])).reverse()
+    : await query(pool,
+        `SELECT id, ts, uid, device_id, result, label FROM rfid_taps
+          ORDER BY id DESC LIMIT $1`, [limit]);
+
   res.json(rows.map(r => ({
-    ts: r.ts, uid: prettyUid(r.uid), deviceId: r.device_id, result: r.result, label: r.label,
+    id: r.id, ts: r.ts, uid: prettyUid(r.uid), deviceId: r.device_id,
+    result: r.result, label: r.label,
   })));
 }));
 

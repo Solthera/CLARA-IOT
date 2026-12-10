@@ -5,7 +5,7 @@
 
 .rfid-form .rfid-fields {
   display: grid;
-  grid-template-columns: minmax(160px, 1.2fr) minmax(140px, 1fr) minmax(120px, 0.7fr) auto;
+  grid-template-columns: minmax(220px, 1.5fr) minmax(140px, 1fr) minmax(120px, 0.7fr) auto;
   gap: 12px;
   align-items: end;
 }
@@ -21,6 +21,39 @@
 .rfid-form .rfid-fields input,
 .rfid-form .rfid-fields select {
   width: 100%;
+}
+
+/* UID + tombol Listen berdampingan: tombol menempel pada input yang diisinya,
+   supaya jelas tombol itu mengisi field ini dan bukan field lain. */
+.rfid-uid-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.rfid-uid-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rfid-uid-row .button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* Saat mendengarkan, beri denyut halus supaya admin tahu sistem sedang menunggu
+   tap — tanpa ini tombol terlihat sama seperti tombol biasa yang sudah diklik. */
+.rfid-uid-row .button.danger {
+  animation: rfid-listen 1.6s ease-in-out infinite;
+}
+
+@keyframes rfid-listen {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 120, 140, 0.35); }
+  50%      { box-shadow: 0 0 0 5px rgba(255, 120, 140, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rfid-uid-row .button.danger { animation: none; }
 }
 
 /* UID dibaca dan diketik ulang dari serial monitor, jadi harus monospace —

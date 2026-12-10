@@ -136,6 +136,37 @@ Semua endpoint butuh login. Yang mengubah data butuh role `admin`.
 | PATCH | `/api/rfid/cards/:uid` | ubah `{active?, label?, role?}` |
 | DELETE | `/api/rfid/cards/:uid` | hapus kartu |
 | GET | `/api/rfid/taps?limit=N` | log tap terbaru (default 50, maks 200) |
+| GET | `/api/rfid/taps?since=<id>` | hanya tap dengan `id` lebih besar (untuk mode enroll) |
+
+### Mode enroll (isi UID otomatis)
+
+Di halaman **System settings → RFID cards** ada tombol **Listen** di samping field
+UID. Cara kerjanya:
+
+1. Klik **Listen** → UI mencatat `id` tap terakhir yang sudah ada, lalu memantau
+   `/api/rfid/taps?since=<id>` setiap 1,5 detik selama maksimal 30 detik.
+2. Tempel kartu di reader → UID terisi otomatis, kursor pindah ke field nama.
+3. Tombol berubah jadi **Stop** selama mendengarkan.
+
+Perilaku yang disengaja:
+
+- **Titik mulai diambil dari tap terakhir yang sudah ada.** Tanpa itu, tap lama
+  akan langsung mengisi field dan admin mengira kartu baru terbaca.
+- **Kartu yang sudah terdaftar diberi peringatan**, bukan diblokir — supaya admin
+  tahu dia akan menimpa data yang ada (POST bersifat upsert).
+- **Timeout 30 detik** dengan pesan yang jelas, bukan menunggu selamanya.
+- **UID yang sudah terisi tidak dikosongkan** saat Listen gagal, supaya isian
+  manual tidak hilang.
+
+Kenapa polling, bukan WebSocket/SSE: alurnya hanya berjalan beberapa detik sekali
+pakai, dan endpoint tap sudah ada. SSE akan menambah koneksi yang harus dijaga
+hidup melewati cloudflared, untuk keuntungan yang tidak terasa pada satu tap.
+
+Catatan teknis: query `since` memakai `ORDER BY id DESC LIMIT n` lalu dibalik.
+Kalau memakai `ASC LIMIT n`, saat ada lebih banyak tap baru daripada `n` yang
+terambil justru tap paling lama — dan UI akan mengisi UID dari kartu yang sudah
+lewat.
+
 
 Contoh dengan curl (butuh cookie sesi dari login):
 
