@@ -43,8 +43,8 @@ static volatile bool mqttConnected = false;
 static volatile bool timeSynced = false;
 
 // ── Hitungan IR (interrupt) ─────────────────────────────────────────────────
-static const uint8_t irPin[3] = {PIN_IR_MERAH, PIN_IR_KUNING, PIN_IR_BIRU};
-static const char *irNama[3] = {"merah", "kuning", "biru"};
+static const uint8_t irPin[3] = {PIN_IR_R, PIN_IR_G, PIN_IR_B};
+static const char *irNama[3] = {"r", "g", "b"};
 static volatile uint32_t hitung[3] = {0, 0, 0};
 static volatile uint32_t waktuIR[3] = {0, 0, 0};
 
@@ -405,7 +405,7 @@ static void taskSensor(void *) {
         snprintf(p, sizeof p,
                  "{\"device_id\":\"%s\",\"ts\":%llu,\"r\":%d,\"g\":%d,\"b\":%d,"
                  "\"color_raw\":\"%s\",\"exposure\":%d,"
-                 "\"counts\":{\"merah\":%lu,\"kuning\":%lu,\"biru\":%lu}}",
+                 "\"counts\":{\"r\":%lu,\"g\":%lu,\"b\":%lu}}",
                  DEVICE_ID, (unsigned long long)ts, R, G, B, kelas, stepNow,
                  (unsigned long)hitung[0], (unsigned long)hitung[1], (unsigned long)hitung[2]);
 

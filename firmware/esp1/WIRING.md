@@ -26,9 +26,9 @@ SPI flash… cannot be used as regular GPIOs") dan ESP Hardware Design Guideline
 |---|---|---|
 | TCS34725 **SDA** | **21** | pin I2C bawaan ESP32 |
 | TCS34725 **SCL** | **22** | pin I2C bawaan ESP32 |
-| IR lajur **MERAH** | **32** | ADC1, aman, punya pull-up internal |
-| IR lajur **KUNING** | **33** | ADC1, aman, punya pull-up internal |
-| IR lajur **BIRU** | **25** | aman, punya pull-up internal |
+| IR lajur **R** | **32** | ADC1, aman, punya pull-up internal |
+| IR lajur **G** | **33** | ADC1, aman, punya pull-up internal |
+| IR lajur **B** | **25** | aman, punya pull-up internal |
 | **LED** penerangan | **4** | PWM (ledc) |
 | **Tombol** kalibrasi | **27** | ke GND, `INPUT_PULLUP` |
 | RFID **SS** | **5** | VSPI default, strapping tapi aman sebagai output |
@@ -74,15 +74,15 @@ GPIO 16, 17               tidak ada di 30-pin; PSRAM di WROVER
    ──[tombol]───────┤ GPIO27                   │
    ─────────────────┤ GND                      │
                     │                          │
-   IR MERAH         │                          │
+   IR R             │                          │
    OUT ─────────────┤ GPIO32                   │
    VCC ─────────────┤ 3V3                      │
    GND ─────────────┤ GND                      │
                     │                          │
-   IR KUNING        │                          │
+   IR G             │                          │
    OUT ─────────────┤ GPIO33                   │
                     │                          │
-   IR BIRU          │                          │
+   IR B             │                          │
    OUT ─────────────┤ GPIO25                   │
                     │                          │
    RC522 (RFID)     │                          │

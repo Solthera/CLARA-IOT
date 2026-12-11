@@ -70,9 +70,9 @@ export function createStationCollector({ pool, mqtt, now = () => new Date() }) {
         // Kumulatif: kirim apa adanya. Server tidak menghitung selisih karena
         // perangkat yang restart akan memulai dari 0 dan selisihnya jadi negatif.
         const rows = [
-          ['count_merah', data.counts.merah],
-          ['count_kuning', data.counts.kuning],
-          ['count_biru', data.counts.biru],
+          ['count_r', data.counts.r],
+          ['count_g', data.counts.g],
+          ['count_b', data.counts.b],
         ];
         for (const [key, value] of rows) {
           await pool.query(

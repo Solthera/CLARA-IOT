@@ -74,10 +74,19 @@ describe('validateStationReading', () => {
   });
 
   test('counts opsional, tapi kalau ada harus tiga lajur valid', () => {
-    assert.deepEqual(validateStationReading({ ...dasar, counts: { merah: 1, kuning: 2, biru: 3 } }).errors, []);
-    assert.ok(validateStationReading({ ...dasar, counts: { merah: -1, kuning: 2, biru: 3 } }).errors.length);
-    assert.ok(validateStationReading({ ...dasar, counts: { merah: 1 } }).errors.length, 'kuning/biru hilang');
+    assert.deepEqual(validateStationReading({ ...dasar, counts: { r: 1, g: 2, b: 3 } }).errors, []);
+    assert.ok(validateStationReading({ ...dasar, counts: { r: -1, g: 2, b: 3 } }).errors.length);
+    assert.ok(validateStationReading({ ...dasar, counts: { r: 1 } }).errors.length, 'g/b hilang');
     assert.ok(validateStationReading({ ...dasar, counts: [] }).errors.length);
+  });
+
+  test('nama lajur lama masih diterima dan dinormalkan ke r/g/b', () => {
+    // Alat yang belum di-flash ulang masih mengirim counts.merah/kuning/biru.
+    // Menolaknya berarti telemetri mati sampai firmware baru dipasang, padahal
+    // yang berubah hanya nama lajur, bukan pin maupun arti datanya.
+    const lama = validateStationReading({ ...dasar, counts: { merah: 4, kuning: 5, biru: 6 } });
+    assert.deepEqual(lama.errors, []);
+    assert.deepEqual(lama.data.counts, { r: 4, g: 5, b: 6 });
   });
 
   test('payload bukan object ditolak', () => {
@@ -89,7 +98,7 @@ describe('validateStationReading', () => {
 
 describe('metrik penghitung lajur', () => {
   test('tiga metrik count_* terdaftar dengan satuan count', () => {
-    for (const k of ['count_merah', 'count_kuning', 'count_biru']) {
+    for (const k of ['count_r', 'count_g', 'count_b']) {
       assert.ok(METRICS[k], `${k} tidak terdaftar di METRICS`);
       assert.equal(METRICS[k].unit, 'count');
     }
@@ -97,6 +106,6 @@ describe('metrik penghitung lajur', () => {
 
   test('batas atas cukup untuk sesi panjang', () => {
     // 4 jam pada 1 objek/detik = 14.400; batas 1e9 jauh di atasnya.
-    assert.ok(METRICS.count_merah.max >= 14400 * 10);
+    assert.ok(METRICS.count_r.max >= 14400 * 10);
   });
 });

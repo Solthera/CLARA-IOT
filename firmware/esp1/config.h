@@ -15,10 +15,11 @@
 #define PIN_I2C_SCL 22
 
 // ── Sensor IR per lajur keluaran ────────────────────────────────────────────
+// Tiga lajur mengikuti kanal RGB: lajur 1 = R, lajur 2 = G, lajur 3 = B.
 // Semua punya pull-up internal dan bukan strapping pin.
-#define PIN_IR_MERAH 32
-#define PIN_IR_KUNING 33
-#define PIN_IR_BIRU 25
+#define PIN_IR_R 32
+#define PIN_IR_G 33
+#define PIN_IR_B 25
 
 // ── LED penerangan objek (PWM) ──────────────────────────────────────────────
 #define PIN_LED 4

@@ -11,9 +11,10 @@ export const METRICS = {
   // Penghitung per lajur keluaran. Nilainya KUMULATIF sejak sesi dimulai
   // (firmware tidak mengirim selisih), jadi grafiknya menanjak — itu disengaja:
   // menghitung selisih di server akan salah setiap kali perangkat restart.
-  count_merah: { label: 'Lane count (red)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
-  count_kuning: { label: 'Lane count (yellow)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
-  count_biru: { label: 'Lane count (blue)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
+  // Tiga lajur mengikuti kanal RGB: lajur 1 = R, lajur 2 = G, lajur 3 = B.
+  count_r: { label: 'Lane count (R)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
+  count_g: { label: 'Lane count (G)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
+  count_b: { label: 'Lane count (B)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
 };
 export const SERVO_NAMES = ['Dasar', 'Bahu', 'Siku', 'Rotasi pergelangan', 'Tekuk pergelangan', 'Capit'];
 export const PERIODS = [1, 3, 7, 14, 30];
@@ -140,13 +141,22 @@ export function validateStationReading(body) {
   }
 
   const counts = body.counts;
+  let countsBersih = null;
   if (counts !== undefined) {
     if (!counts || typeof counts !== 'object' || Array.isArray(counts)) {
       errors.push('counts harus object');
     } else {
-      for (const k of ['merah', 'kuning', 'biru']) {
-        const v = Number(counts[k]);
-        if (!Number.isInteger(v) || v < 0 || v > 1e9) errors.push(`counts.${k} harus bilangan bulat >= 0`);
+      // Lajur mengikuti kanal RGB (r/g/b). Nama lama (merah/kuning/biru) masih
+      // diterima supaya alat yang belum di-flash ulang tidak langsung berhenti
+      // mengirim data. Hasilnya SELALU objek baru berisi r/g/b saja, supaya
+      // nama lama tidak ikut tersimpan ke database.
+      const alias = { r: ['r', 'merah'], g: ['g', 'kuning'], b: ['b', 'biru'] };
+      countsBersih = {};
+      for (const [kanonik, nama] of Object.entries(alias)) {
+        const isi = nama.map(n => counts[n]).find(v => v !== undefined);
+        const v = Number(isi);
+        if (!Number.isInteger(v) || v < 0 || v > 1e9) errors.push(`counts.${kanonik} harus bilangan bulat >= 0`);
+        else countsBersih[kanonik] = v;
       }
     }
   }
@@ -157,7 +167,7 @@ export function validateStationReading(body) {
       deviceId, ts, red: ch[0], green: ch[1], blue: ch[2],
       colorRaw: raw, colorBin: colorToBin(raw),
       exposure: body.exposure === undefined ? null : Number(body.exposure),
-      counts: counts || null,
+      counts: countsBersih,
     },
   };
 }

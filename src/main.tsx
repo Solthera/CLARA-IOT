@@ -1685,7 +1685,7 @@ function SensorWorkspace(props: PageProps) {
       <IrLanes
         data={props.data}
         history={
-          <HistoryPage key="ir" {...props} initialMetric="count_merah" embedded />
+          <HistoryPage key="ir" {...props} initialMetric="count_r" embedded />
         }
       />
     );

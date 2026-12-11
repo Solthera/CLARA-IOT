@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 set -a && . .secrets.txt && set +a
 
 TS=$(date +%s%3N)
-PAYLOAD="{\"device_id\":\"CLARA-ESP1\",\"ts\":$TS,\"r\":210,\"g\":40,\"b\":55,\"color_raw\":\"MERAH\",\"exposure\":2,\"counts\":{\"merah\":12,\"kuning\":9,\"biru\":7}}"
+PAYLOAD="{\"device_id\":\"CLARA-ESP1\",\"ts\":$TS,\"r\":210,\"g\":40,\"b\":55,\"color_raw\":\"MERAH\",\"exposure\":2,\"counts\":{\"r\":12,\"g\":9,\"b\":7}}"
 
 echo "payload: $PAYLOAD"
 echo

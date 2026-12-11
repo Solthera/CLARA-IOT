@@ -16,9 +16,9 @@ import type { Dashboard } from './types';
 import './sensor-overview.css';
 
 const LANES = [
-  { key: 'count_merah', nama: 'Lajur merah', warna: '#e2575f' },
-  { key: 'count_kuning', nama: 'Lajur kuning', warna: '#d9c04a' },
-  { key: 'count_biru', nama: 'Lajur biru', warna: '#5b8fe0' },
+  { key: 'count_r', nama: 'Lajur R', warna: '#e2575f' },
+  { key: 'count_g', nama: 'Lajur G', warna: '#4bbd7a' },
+  { key: 'count_b', nama: 'Lajur B', warna: '#5b8fe0' },
 ];
 
 export function IrLanes({ data, history }: { data: Dashboard; history: ReactNode }) {

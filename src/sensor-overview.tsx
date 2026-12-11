@@ -68,9 +68,9 @@ export function SensorOverview({ data }: { data: Dashboard }) {
 
   const L = data.latest;
   const lanes = [
-    { key: 'count_merah', nama: 'Merah', warna: '#e2575f' },
-    { key: 'count_kuning', nama: 'Kuning', warna: '#d9c04a' },
-    { key: 'count_biru', nama: 'Biru', warna: '#5b8fe0' },
+    { key: 'count_r', nama: 'R', warna: '#e2575f' },
+    { key: 'count_g', nama: 'G', warna: '#4bbd7a' },
+    { key: 'count_b', nama: 'B', warna: '#5b8fe0' },
   ].map(l => ({ ...l, nilai: L[l.key]?.value ?? null, ts: L[l.key]?.timestamp ?? null }));
 
   // Lajur yang bernilai 0 sementara yang lain bergerak. Ini HEURISTIK, bukan
