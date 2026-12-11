@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, ArrowRight, Fingerprint, Palette, ScanLine, Zap } from 'lucide-react';
-import { api, number, time } from './api';
+import { api, number } from './api';
 import type { Dashboard } from './types';
 import './sensor-overview.css';
 
@@ -22,12 +22,6 @@ type Detection = {
   id: number; ts: string;
   r: number; g: number; b: number;
   colorRaw: string; colorBin: string; exposure: number | null;
-};
-
-const CLASS_COLOR: Record<string, string> = {
-  MERAH: '#e2575f', ORANYE: '#e08a3c', KUNING: '#d9c04a', HIJAU: '#4bbd7a',
-  CYAN: '#3fb9c4', BIRU: '#5b8fe0', UNGU: '#9a6bd1', PINK: '#e07ab8',
-  PUTIH: '#e6ecf2', 'ABU-ABU': '#98a5b3', HITAM: '#39434f',
 };
 
 /** Umur sebuah pembacaan, dalam bentuk yang bisa dibaca sekilas. */
