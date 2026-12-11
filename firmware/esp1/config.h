@@ -77,6 +77,7 @@
 #define TOPIC_RFID "clara/esp1/rfid"
 #define TOPIC_RFID_RESULT "clara/esp1/rfid/result"
 #define TOPIC_CMD "clara/esp1/cmd"
+#define TOPIC_EVENT "clara/esp1/event"
 
 // ── Irama kirim ─────────────────────────────────────────────────────────────
 // Kirim hanya saat klasifikasi berubah + heartbeat, supaya 4 jam operasi tidak

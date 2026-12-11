@@ -13,6 +13,7 @@ import { validateStationReading, METRICS } from '../domain.mjs';
 export const STATION_TOPICS = {
   telemetry: 'clara/esp1/telemetry',
   status: 'clara/esp1/status',
+  event: 'clara/esp1/event',
 };
 
 // Batas waktu — asimetris, dan itu disengaja.
@@ -31,6 +32,12 @@ const FUTURE_TOLERANCE_MS = 10 * 60 * 1000;
 const PAST_TOLERANCE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export function createStationCollector({ pool, mqtt, now = () => new Date() }) {
+  // Kapan ESP1 terakhir melapor. Dipakai untuk memutuskan apakah perintah
+  // reset layak dikirim. Sebelumnya dashboard memakai states.device.lastSeen
+  // yang hanya di-update ESP2 — akibatnya ESP1 yang hidup bisa tampak offline,
+  // dan sebaliknya perintah reset bisa dikirim ke alat yang sudah mati.
+  let lastSeen = null;
+
   /** Menyimpan satu pembacaan. Dipisah supaya bisa diuji tanpa broker. */
   async function handleReading(body) {
     const { errors, data } = validateStationReading(body);
@@ -40,6 +47,10 @@ export function createStationCollector({ pool, mqtt, now = () => new Date() }) {
     }
 
     const at = new Date(data.ts);
+    // Perangkat terbukti hidup begitu payload yang sah tiba — terlepas dari
+    // timestamp isinya. Payload dari buffer offline bisa berumur berjam-jam,
+    // tapi kedatangannya sekarang berarti ESP1 sedang tersambung.
+    lastSeen = now().toISOString();
     const delta = at.getTime() - now().getTime();
     if (delta > FUTURE_TOLERANCE_MS) {
       console.warn(`[station] timestamp ${Math.round(delta / 1000)}s di masa depan — jam perangkat salah`);
@@ -94,10 +105,29 @@ export function createStationCollector({ pool, mqtt, now = () => new Date() }) {
     }
   }
 
+  // Balasan dari ESP1 setelah perintah reset dijalankan. Ini satu-satunya
+  // bukti bahwa perintah benar-benar sampai ke alat — bukan sekadar terkirim
+  // ke broker. Dicatat ke tabel events supaya ada jejak kapan dan lajur mana.
+  async function handleEvent(body) {
+    const nama = body?.event;
+    if (nama !== 'lane_reset') return { ok: true, ignored: true };
+    const lane = String(body.lane ?? '?');
+    if (!['r', 'g', 'b', 'all'].includes(lane)) return { ok: false, reason: 'lane' };
+    await pool.query(
+      `INSERT INTO events (timestamp, source, level, title, detail)
+       VALUES ($1,'device','info',$2,$3)`,
+      [new Date(), 'Hitungan lajur direset di perangkat',
+       lane === 'all' ? 'Ketiga lajur (R/G/B) dikembalikan ke 0.' : `Lajur ${lane.toUpperCase()} dikembalikan ke 0.`],
+    ).catch(err => console.error('[station] gagal menulis event reset:', err.message));
+    console.log(`[station] konfirmasi reset lajur: ${lane}`);
+    return { ok: true, laneReset: lane };
+  }
+
   async function onMessage(topic, body) {
     if (topic === STATION_TOPICS.telemetry) return handleReading(body);
+    if (topic === STATION_TOPICS.event) return handleEvent(body);
     return null;
   }
 
-  return { onMessage, handleReading, topics: [STATION_TOPICS.telemetry] };
+  return { onMessage, handleReading, handleEvent, topics: [STATION_TOPICS.telemetry, STATION_TOPICS.event], lastSeen: () => lastSeen };
 }

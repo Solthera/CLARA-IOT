@@ -395,6 +395,14 @@ app.get('/api/dashboard', user, wrap(async (req, res) => {
   res.json({
     source, state: current,
     online: !!current.lastSeen && Date.now() - Date.parse(current.lastSeen) < 15000,
+    // Status stasiun sensor (ESP1) dipisah dari `online` di atas, yang mengacu
+    // ke ESP2. Dua perangkat berbeda: ESP1 bisa hidup saat lengan robot mati,
+    // dan sebaliknya. Tanpa pemisahan ini, halaman sensor menampilkan
+    // "perangkat offline" padahal datanya baru masuk beberapa detik lalu.
+    stationOnline: (() => {
+      const s = stationCollector.lastSeen();
+      return !!s && Date.now() - Date.parse(s) < 20000;
+    })(),
     latest, cycles, totals, failures, events, recentCycles, commands, power,
     metrics: METRICS, serverTime: now(), sortingPlan, nextBox, links: deviceLinks,
   });
@@ -661,6 +669,37 @@ app.post('/api/commands', user, admin, wrap(async (req, res) => {
 
   log(source, 'info', 'Command queued', `${req.user.username} · ${type}`);
   res.status(202).json({ id: row.id, status: 'pending' });
+}));
+
+// ── Reset hitungan lajur IR ─────────────────────────────────────────────────
+// Ini satu-satunya aksi yang MENGHAPUS angka di perangkat, jadi sengaja:
+//   - hanya untuk sumber 'device' (simulator tidak punya penghitung fisik)
+//   - ditolak kalau perangkat sedang offline — perintah MQTT ke alat yang mati
+//     akan hilang tanpa jejak, dan tombol akan tampak berhasil padahal tidak
+//   - dicatat ke tabel events, supaya "kenapa grafiknya jatuh ke 0" terjawab
+// Konfirmasi akhir tetap datang dari perangkat lewat clara/esp1/event.
+const IR_LANES = ['r', 'g', 'b', 'all'];
+
+app.post('/api/ir/reset', user, admin, wrap(async (req, res) => {
+  const lane = String(req.body?.lane ?? 'all').toLowerCase();
+  if (!IR_LANES.includes(lane))
+    return res.status(400).json({ error: 'lane harus r, g, b, atau all' });
+
+  if (source !== 'device')
+    return res.status(409).json({ error: 'Reset hanya untuk perangkat fisik. Simulasi tidak punya penghitung lajur.' });
+
+  // lastSeen ESP1, BUKAN states.device (itu milik ESP2). Memakai yang salah
+  // membuat tombol menolak saat stasiun hidup, atau mengirim ke alat yang mati.
+  const lastSeenStasiun = stationCollector.lastSeen();
+  if (!lastSeenStasiun || Date.now() - Date.parse(lastSeenStasiun) > 15000)
+    return res.status(409).json({ error: 'ESP1 offline. Perintah reset tidak dikirim.' });
+
+  if (!mqtt || !mqtt.publish('clara/esp1/cmd', { cmd: 'reset', lane }))
+    return res.status(503).json({ error: 'Broker MQTT tidak tersedia. Perintah tidak terkirim.' });
+
+  log(source, 'warning', 'Reset hitungan lajur diminta',
+    `${req.user.username} · ${lane === 'all' ? 'ketiga lajur' : `lajur ${lane.toUpperCase()}`}`);
+  res.status(202).json({ ok: true, lane, note: 'Perintah dikirim. Konfirmasi datang dari perangkat.' });
 }));
 
 // ── Laporan & ekspor ───────────────────────────────────────────────────────

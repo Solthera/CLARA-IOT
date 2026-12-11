@@ -1684,6 +1684,9 @@ function SensorWorkspace(props: PageProps) {
     return (
       <IrLanes
         data={props.data}
+        canReset={props.user.role === 'admin'}
+        notify={props.notify}
+        refresh={props.refresh}
         history={
           <HistoryPage key="ir" {...props} initialMetric="count_r" embedded />
         }

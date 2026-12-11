@@ -6,7 +6,7 @@ export type Stats = { count: number; average: number | null; minimum: number | n
 export type History = { metric: string; metricInfo: Metric; source: Source; days: number; since: string; until: string; stats: Stats; points: Point[]; aggregation: string };
 export type Command = { id: number; timestamp: string; type: string; payload: string; username: string; status: string; message: string; transport?: 'mqtt' | 'http' | null };
 export type Dashboard = {
-  source: 'simulator' | 'device'; online: boolean; serverTime: string;
+  source: 'simulator' | 'device'; online: boolean; stationOnline?: boolean; serverTime: string;
   state: { mode: 'manual' | 'auto' | 'gamepad'; running: boolean; phase: string; category: string | null; angles: (number | null)[]; lastSeen: string | null };
   sortingPlan: SortingPlan;
   nextBox: string | null;

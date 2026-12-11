@@ -366,10 +366,29 @@ static void onMqttEvent(void *, esp_event_base_t, int32_t id, void *data) {
           Serial.println("[cmd] calibrate");
           kalibrasi();
         } else if (payload.indexOf("reset") >= 0) {
+          // Lane: "r", "g", "b", atau tanpa lane = ketiganya.
+          // Web mengirim {"cmd":"reset","lane":"g"}; tanpa lane dianggap
+          // "semua" supaya skrip lama tetap bekerja seperti sebelumnya.
+          int mulai = 0, akhir = 2;
+          if (payload.indexOf("\"lane\":\"r\"") >= 0) { mulai = 0; akhir = 0; }
+          else if (payload.indexOf("\"lane\":\"g\"") >= 0) { mulai = 1; akhir = 1; }
+          else if (payload.indexOf("\"lane\":\"b\"") >= 0) { mulai = 2; akhir = 2; }
+
           noInterrupts();
-          for (int i = 0; i < 3; i++) { hitung[i] = 0; waktuIR[i] = 0; }
+          for (int i = mulai; i <= akhir; i++) { hitung[i] = 0; waktuIR[i] = 0; }
           interrupts();
-          Serial.println("[cmd] hitungan direset");
+
+          // Balas supaya web tahu perintah ini BENAR-BENAR sampai ke alat.
+          // Tanpa balasan, tombol reset hanya tampak berhasil padahal bisa
+          // saja perintahnya hilang saat perangkat sedang offline.
+          char ev[128];
+          snprintf(ev, sizeof ev,
+                   "{\"event\":\"lane_reset\",\"lane\":\"%s\",\"ts\":%llu}",
+                   (mulai == akhir) ? irNama[mulai] : "all",
+                   (unsigned long long)epochMs());
+          if (!publish(TOPIC_EVENT, ev)) bufferSimpan(TOPIC_EVENT, ev);
+          Serial.printf("[cmd] hitungan direset: %s\n",
+                        (mulai == akhir) ? irNama[mulai] : "semua");
         }
       }
       break;

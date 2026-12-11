@@ -165,3 +165,43 @@
   display:block; margin-top:8px; font-size:10px; color:var(--secondary);
 }
 @media(max-width:820px) { .ir-lane-cards { grid-template-columns:1fr; } }
+
+/* ── Panel reset lajur ─────────────────────────────────────────────────────
+   Dua langkah (klik → "Yakin?" → kirim) karena aksi ini menghapus angka
+   di perangkat dan tidak bisa dibatalkan. Tombol yang dinonaktifkan diberi
+   alasan tertulis, bukan sekadar diredupkan. */
+.ir-reset-panel {
+  display:flex; flex-wrap:wrap; gap:20px; align-items:flex-start;
+  justify-content:space-between;
+  padding:18px 20px; border-radius:11px; margin-bottom:24px;
+  border:1px solid var(--line); background:var(--surface);
+}
+.ir-reset-panel > div:first-child { max-width:520px; }
+.ir-reset-panel h3 {
+  margin:0 0 6px; font-size:14px; font-weight:600;
+  font-family:'Space Grotesk',sans-serif;
+}
+.ir-reset-panel p {
+  margin:0; font-size:12px; line-height:1.6; color:var(--secondary);
+}
+.ir-reset-blocked { color:#d9a05a !important; margin-top:8px !important; }
+
+.ir-reset-buttons { display:flex; gap:8px; flex-wrap:wrap; }
+.ir-reset-btn {
+  display:inline-flex; align-items:center; gap:7px;
+  padding:9px 14px; border-radius:8px; font-size:12px; cursor:pointer;
+  border:1px solid var(--line); background:var(--surface-soft);
+  color:var(--primary, inherit); font-family:inherit;
+  transition:border-color .15s, background .15s;
+}
+.ir-reset-btn:hover:not(:disabled) { border-color:var(--accent); }
+.ir-reset-btn:disabled { opacity:.45; cursor:not-allowed; }
+.ir-reset-btn.confirming {
+  border-color:#c9704b; background:#2e1d15; color:#f0a882;
+}
+.ir-reset-btn.all { border-color:#4a3820; }
+@media(max-width:820px) {
+  .ir-reset-panel { flex-direction:column; }
+  .ir-reset-buttons { width:100%; }
+  .ir-reset-btn { flex:1; justify-content:center; }
+}

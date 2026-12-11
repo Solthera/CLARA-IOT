@@ -88,7 +88,9 @@ export function SensorOverview({ data }: { data: Dashboard }) {
       <h1>Sensor monitoring</h1>
       <div className="ov-head-side">
         <span className={`source-pill ${data.source === 'device' ? 'live' : ''}`}>
-          {data.source === 'device' ? (data.online ? 'Perangkat online' : 'Perangkat offline') : 'Mode simulasi'}
+          {data.source === 'device'
+            ? ((data.stationOnline ?? data.online) ? 'ESP1 online' : 'ESP1 offline')
+            : 'Mode simulasi'}
         </span>
         <Freshness iso={data.state.lastSeen}/>
       </div>
