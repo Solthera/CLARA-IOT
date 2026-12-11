@@ -366,13 +366,29 @@ static void onMqttEvent(void *, esp_event_base_t, int32_t id, void *data) {
           Serial.println("[cmd] calibrate");
           kalibrasi();
         } else if (payload.indexOf("reset") >= 0) {
-          // Lane: "r", "g", "b", atau tanpa lane = ketiganya.
-          // Web mengirim {"cmd":"reset","lane":"g"}; tanpa lane dianggap
-          // "semua" supaya skrip lama tetap bekerja seperti sebelumnya.
+          // Lane: "r", "g", "b", atau "all"/tanpa lane = ketiganya.
+          //
+          // PENTING: kalau payload MENYEBUT lane tapi nilainya tidak dikenali
+          // (salah ketik, huruf besar, versi web lebih baru), perintah DIBATALKAN
+          // — bukan dianggap "semua". Menghapus ketiga hitungan karena payload
+          // yang tidak dipahami adalah kerugian yang tidak bisa dibatalkan.
           int mulai = 0, akhir = 2;
-          if (payload.indexOf("\"lane\":\"r\"") >= 0) { mulai = 0; akhir = 0; }
-          else if (payload.indexOf("\"lane\":\"g\"") >= 0) { mulai = 1; akhir = 1; }
-          else if (payload.indexOf("\"lane\":\"b\"") >= 0) { mulai = 2; akhir = 2; }
+          const bool adaFieldLane = payload.indexOf("\"lane\"") >= 0;
+          bool laneDikenal = false;
+
+          if (payload.indexOf("\"lane\":\"r\"") >= 0) { mulai = 0; akhir = 0; laneDikenal = true; }
+          else if (payload.indexOf("\"lane\":\"g\"") >= 0) { mulai = 1; akhir = 1; laneDikenal = true; }
+          else if (payload.indexOf("\"lane\":\"b\"") >= 0) { mulai = 2; akhir = 2; laneDikenal = true; }
+          else if (payload.indexOf("\"lane\":\"all\"") >= 0) { mulai = 0; akhir = 2; laneDikenal = true; }
+
+          if (adaFieldLane && !laneDikenal) {
+            Serial.println("[cmd] reset DIBATALKAN — lane tidak dikenali");
+            char ev[128];
+            snprintf(ev, sizeof ev,
+                     "{\"event\":\"lane_reset_ditolak\",\"ts\":%llu}",
+                     (unsigned long long)epochMs());
+            if (!publish(TOPIC_EVENT, ev)) bufferSimpan(TOPIC_EVENT, ev);
+          } else {
 
           noInterrupts();
           for (int i = mulai; i <= akhir; i++) { hitung[i] = 0; waktuIR[i] = 0; }
@@ -389,6 +405,7 @@ static void onMqttEvent(void *, esp_event_base_t, int32_t id, void *data) {
           if (!publish(TOPIC_EVENT, ev)) bufferSimpan(TOPIC_EVENT, ev);
           Serial.printf("[cmd] hitungan direset: %s\n",
                         (mulai == akhir) ? irNama[mulai] : "semua");
+          }
         }
       }
       break;

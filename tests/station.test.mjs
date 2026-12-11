@@ -109,3 +109,40 @@ describe('metrik penghitung lajur', () => {
     assert.ok(METRICS.count_r.max >= 14400 * 10);
   });
 });
+
+// ── Parsing perintah reset per-lajur ────────────────────────────────────────
+// Ini replika logika di firmware/esp1/esp1.ino. Diuji di sisi Node karena
+// bug di sini menghapus data di perangkat dan tidak bisa dibatalkan.
+// Kasus paling berbahaya: payload menyebut lane yang TIDAK dikenali. Versi
+// pertama menganggapnya "semua" — artinya salah ketik menghapus tiga lajur.
+function laneYangDireset(payload) {
+  const adaField = payload.indexOf('"lane"') >= 0;
+  if (payload.indexOf('"lane":"r"') >= 0) return ['r'];
+  if (payload.indexOf('"lane":"g"') >= 0) return ['g'];
+  if (payload.indexOf('"lane":"b"') >= 0) return ['b'];
+  if (payload.indexOf('"lane":"all"') >= 0) return ['r', 'g', 'b'];
+  return adaField ? [] : ['r', 'g', 'b']; // [] = dibatalkan
+}
+
+describe('reset per-lajur di firmware', () => {
+  test('lane tunggal hanya mereset lajurnya sendiri', () => {
+    assert.deepEqual(laneYangDireset('{"cmd":"reset","lane":"r"}'), ['r']);
+    assert.deepEqual(laneYangDireset('{"cmd":"reset","lane":"g"}'), ['g']);
+    assert.deepEqual(laneYangDireset('{"cmd":"reset","lane":"b"}'), ['b']);
+  });
+
+  test('"all" mereset ketiganya', () => {
+    assert.deepEqual(laneYangDireset('{"cmd":"reset","lane":"all"}'), ['r', 'g', 'b']);
+  });
+
+  test('tanpa field lane tetap mereset semua (skrip lama)', () => {
+    assert.deepEqual(laneYangDireset('{"cmd":"reset"}'), ['r', 'g', 'b']);
+  });
+
+  test('lane tidak dikenali DIBATALKAN, bukan dianggap semua', () => {
+    // Inilah bug yang membuat "reset R" menghapus semuanya.
+    for (const bad of ['{"lane":"R"}', '{"lane":"x"}', '{"lane":""}', '{"lane":null}']) {
+      assert.deepEqual(laneYangDireset(bad), [], `${bad} seharusnya dibatalkan`);
+    }
+  });
+});

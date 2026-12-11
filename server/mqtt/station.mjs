@@ -110,6 +110,21 @@ export function createStationCollector({ pool, mqtt, now = () => new Date() }) {
   // ke broker. Dicatat ke tabel events supaya ada jejak kapan dan lajur mana.
   async function handleEvent(body) {
     const nama = body?.event;
+
+    // Perangkat menolak reset karena lane tidak dikenali. Tanpa cabang ini,
+    // penolakan itu tidak terlihat di mana pun dan orang akan mengira tombolnya
+    // rusak — padahal perangkat sengaja menolak demi keamanan data.
+    if (nama === 'lane_reset_ditolak') {
+      await pool.query(
+        `INSERT INTO events (timestamp, source, level, title, detail)
+         VALUES ($1,'device','warning',$2,$3)`,
+        [new Date(), 'Reset lajur ditolak perangkat',
+         'Lane tidak dikenali oleh firmware. Tidak ada hitungan yang dihapus. Kemungkinan firmware lama atau versi web lebih baru.'],
+      ).catch(err => console.error('[station] gagal menulis event tolak:', err.message));
+      console.warn('[station] perangkat MENOLAK reset — lane tidak dikenali');
+      return { ok: true, rejected: true };
+    }
+
     if (nama !== 'lane_reset') return { ok: true, ignored: true };
     const lane = String(body.lane ?? '?');
     if (!['r', 'g', 'b', 'all'].includes(lane)) return { ok: false, reason: 'lane' };
