@@ -64,6 +64,8 @@ import { RfidPage } from './rfid';
 import './interface.css';
 import { Operations, RobotControls, Network } from './robot';
 import { ColorMonitor } from './color-monitor';
+import { SensorOverview } from './sensor-overview';
+import { IrLanes } from './ir-lanes';
 import { colorName, cycleResult } from './words';
 
 type IconType = typeof Activity;
@@ -908,111 +910,6 @@ function CommandTable({ commands }: { commands: Command[] }) {
   );
 }
 
-function Monitoring({ data }: PageProps) {
-  return (
-    <>
-      <PageHeading
-        title="Sensors"
-        text="Pembacaan sensor terbaru dan status subsistem CLARA."
-      />
-      <div className="sensor-grid">
-        {[
-          {
-            title: "Color sensor",
-            icon: Palette,
-            id: "COLOR",
-            desc: "Klasifikasi objek berdasarkan kanal warna",
-            keys: ["red", "green", "blue"],
-          },
-          {
-            title: "Box detection",
-            icon: ScanLine,
-            id: "IR",
-            desc: "Status objek pada area pengambilan",
-            keys: ["presence"],
-          },
-          {
-            title: "Grip force",
-            icon: Fingerprint,
-            id: "GRIPPER",
-            desc: "Gaya kontak pada bantalan capit",
-            keys: ["grip_force"],
-          },
-          {
-            title: "Servo power",
-            icon: Zap,
-            id: "INA226",
-            desc: "Pemantauan jalur daya servo",
-            keys: ["voltage", "current", "power", "energy"],
-          },
-        ].map((sensor) => (
-          <Panel
-            key={sensor.id}
-            title={sensor.title}
-            subtitle={sensor.desc}
-            action={
-              <div className="sensor-icon large">
-                <sensor.icon size={22} />
-              </div>
-            }
-          >
-            {sensor.id === "COLOR" && (
-              <div
-                className="color-detected"
-                style={{ borderColor: colors[data.state.category || ""] }}
-              >
-                <span
-                  className="color-orb"
-                  style={{
-                    background: colors[data.state.category || ""] || "#344152",
-                  }}
-                />
-                <div>
-                  <small>Last detected</small>
-                  <strong>
-                    {data.state.category ? colorName(data.state.category) : "No reading"}
-                  </strong>
-                </div>
-              </div>
-            )}
-            <div className="sensor-readings">
-              {sensor.keys.filter(key => sensor.id !== 'COLOR' && (sensor.id !== 'INA226' || key === 'power')).map((key) => (
-                <div key={key}>
-                  <span>{data.metrics[key].label}</span>
-                  <strong>
-                    {key === "presence"
-                      ? data.latest[key]
-                        ? data.latest[key]?.value
-                          ? "Detected"
-                          : "Clear"
-                        : "—"
-                      : number(
-                          data.latest[key]?.value,
-                          key === "energy" ? 3 : 2,
-                        )}
-                    <small>
-                      {key !== "presence" && data.metrics[key].unit}
-                    </small>
-                  </strong>
-                  <Link
-                    to={`/history?metric=${key}`}
-                    aria-label={`View ${key} history`}
-                  >
-                    <ArrowRight size={16} />
-                  </Link>
-                </div>
-              ))}
-            </div>
-            <Link className="text-link sensor-detail-link" to={`/monitoring/${sensor.id === 'INA226' ? 'power' : sensor.id === 'GRIPPER' ? 'gripper' : 'color'}`}>Readings & history<ArrowRight size={15}/></Link>
-            {sensor.id === "GRIPPER" && (
-              <details className="technical-note"><summary>About grip force</summary><p>Simulated force is a model value. Physical readings require calibration. Grip force is not box weight.</p></details>
-            )}
-          </Panel>
-        ))}
-      </div>
-    </>
-  );
-}
 function Diagnostics({ data, user, send, busy }: PageProps) {
   const [channel, setChannel] = useState(0);
   return (
@@ -1781,6 +1678,18 @@ function SensorWorkspace(props: PageProps) {
   // menjawab itu — tiga grafik terpisah menyembunyikan tumpang tindih.
   if (section === "color") return <ColorMonitor />;
 
+  // Halaman lajur IR punya kartu tiga lajur berdampingan. Grafik historisnya
+  // diserahkan lewat prop karena HistoryPage tinggal di file ini.
+  if (section === "ir")
+    return (
+      <IrLanes
+        data={props.data}
+        history={
+          <HistoryPage key="ir" {...props} initialMetric="count_merah" embedded />
+        }
+      />
+    );
+
   const configuration =
     section === "gripper"
       ? {
@@ -1798,7 +1707,7 @@ function SensorWorkspace(props: PageProps) {
   return (
     <>
       {!section ? (
-        <Monitoring {...props} />
+        <SensorOverview data={props.data} />
       ) : (
         <>
           <PageHeading
