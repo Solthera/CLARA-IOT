@@ -146,3 +146,52 @@ describe('reset per-lajur di firmware', () => {
     }
   });
 });
+
+// ── Kapan firmware mengirim telemetri ───────────────────────────────────────
+// Replika keputusan di taskSensor(). Salah di sini berarti data tidak terkirim
+// (layar terasa macet) atau terkirim terlalu sering (boros kuota hotspot).
+function harusKirim({ kelas, kelasLalu, hitungKini, hitungLalu, msSejakBeat, pertama = false }) {
+  const warnaBerubah = kelas !== kelasLalu;
+  const lajurBerubah = hitungKini.some((v, i) => v !== hitungLalu[i]);
+  const heartbeat = msSejakBeat >= 10000;
+  return pertama || warnaBerubah || lajurBerubah || heartbeat;
+}
+
+const basis = { kelas: 'BIRU', kelasLalu: 'BIRU', hitungKini: [5,0,9], hitungLalu: [5,0,9], msSejakBeat: 1500 };
+
+describe('pemicu kirim telemetri', () => {
+  test('diam total tidak mengirim (menunggu heartbeat)', () => {
+    assert.equal(harusKirim(basis), false);
+  });
+
+  test('warna berubah langsung mengirim', () => {
+    assert.equal(harusKirim({ ...basis, kelas: 'MERAH' }), true);
+  });
+
+  test('hitungan lajur berubah langsung mengirim walau warna sama', () => {
+    // Inilah yang sebelumnya tidak terjadi: objek lewat lajur R saat warna
+    // tetap BIRU, dan datanya tertahan sampai heartbeat 10 detik.
+    assert.equal(harusKirim({ ...basis, hitungKini: [6,0,9] }), true);
+    assert.equal(harusKirim({ ...basis, hitungKini: [5,1,9] }), true);
+    assert.equal(harusKirim({ ...basis, hitungKini: [5,0,10] }), true);
+  });
+
+  test('heartbeat 10 detik tetap mengirim walau tidak ada perubahan', () => {
+    assert.equal(harusKirim({ ...basis, msSejakBeat: 10000 }), true);
+    assert.equal(harusKirim({ ...basis, msSejakBeat: 9999 }), false);
+  });
+
+  test('kiriman pertama selalu dikirim', () => {
+    assert.equal(harusKirim({ ...basis, kelas: '', kelasLalu: '', hitungKini: [0,0,0], hitungLalu: [0,0,0], pertama: true }), true);
+  });
+
+  test('laju maksimum dibatasi BACA_WARNA_MS, bukan per objek', () => {
+    // 100 objek dalam 1,5 detik tetap menghasilkan 1 kiriman, karena kiriman
+    // hanya dipicu sekali per putaran loop (1,5 detik).
+    const banyak = { ...basis, hitungKini: [105,0,9], hitungLalu: [5,0,9] };
+    assert.equal(harusKirim(banyak), true);
+    // Setelah terkirim, hitungLalu disamakan -> putaran berikutnya diam.
+    const setelah = { ...banyak, hitungLalu: [105,0,9] };
+    assert.equal(harusKirim(setelah), false);
+  });
+});

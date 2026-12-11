@@ -414,9 +414,11 @@ static void onMqttEvent(void *, esp_event_base_t, int32_t id, void *data) {
   }
 }
 
-// ── Task sensor: baca warna + kirim bila berubah ────────────────────────────
+// ── Task sensor: baca warna + kirim bila ada yang berubah ───────────────────
 static void taskSensor(void *) {
   char kelasLalu[12] = "";
+  uint32_t hitungLalu[3] = {0, 0, 0};
+  bool pertama = true;
   uint32_t beatTerakhir = 0;
 
   for (;;) {
@@ -430,11 +432,27 @@ static void taskSensor(void *) {
     float h, s, v;
     const char *kelas = namaWarna(r / wR, g / wG, b / wB, h, s, v);
 
+    // Snapshot penghitung. ISR bisa menaikkannya di tengah pembacaan, jadi
+    // ketiga nilai diambil dengan interrupt dimatikan sesaat — supaya yang
+    // dikirim adalah keadaan yang benar-benar terjadi pada satu titik waktu,
+    // bukan campuran sebelum/sesudah satu objek lewat.
+    uint32_t hitungKini[3];
+    noInterrupts();
+    for (int i = 0; i < 3; i++) hitungKini[i] = hitung[i];
+    interrupts();
+
     const uint32_t now = millis();
-    const bool berubah = strcmp(kelas, kelasLalu) != 0;
+    const bool warnaBerubah = strcmp(kelas, kelasLalu) != 0;
+    // Hitungan lajur juga memicu kiriman. Sebelumnya hanya perubahan WARNA
+    // yang memicu, sehingga objek yang lewat lajur tapi warnanya sama tidak
+    // dilaporkan sampai heartbeat 10 detik — halaman lajur IR terasa macet
+    // padahal sensornya bekerja normal.
+    const bool lajurBerubah = hitungKini[0] != hitungLalu[0]
+                           || hitungKini[1] != hitungLalu[1]
+                           || hitungKini[2] != hitungLalu[2];
     const bool heartbeat = now - beatTerakhir >= HEARTBEAT_MS;
 
-    if (berubah || heartbeat) {
+    if (pertama || warnaBerubah || lajurBerubah || heartbeat) {
       const uint64_t ts = epochMs();
       if (ts) {
         char p[256];
@@ -443,13 +461,19 @@ static void taskSensor(void *) {
                  "\"color_raw\":\"%s\",\"exposure\":%d,"
                  "\"counts\":{\"r\":%lu,\"g\":%lu,\"b\":%lu}}",
                  DEVICE_ID, (unsigned long long)ts, R, G, B, kelas, stepNow,
-                 (unsigned long)hitung[0], (unsigned long)hitung[1], (unsigned long)hitung[2]);
+                 (unsigned long)hitungKini[0], (unsigned long)hitungKini[1], (unsigned long)hitungKini[2]);
 
+        // Dibatasi BACA_WARNA_MS: lajur berubah paling cepat satu kiriman per
+        // 1,5 detik, jadi lonjakan objek tidak membanjiri broker.
         if (!publish(TOPIC_TELEMETRY, p)) bufferSimpan(TOPIC_TELEMETRY, p);
-        else if (berubah) Serial.printf("[kirim] %s rgb(%d,%d,%d)\n", kelas, R, G, B);
+        else if (warnaBerubah) Serial.printf("[kirim] %s rgb(%d,%d,%d)\n", kelas, R, G, B);
+        else if (lajurBerubah) Serial.printf("[kirim] lajur r=%lu g=%lu b=%lu\n",
+                 (unsigned long)hitungKini[0], (unsigned long)hitungKini[1], (unsigned long)hitungKini[2]);
 
         snprintf(kelasLalu, sizeof kelasLalu, "%s", kelas);
+        for (int i = 0; i < 3; i++) hitungLalu[i] = hitungKini[i];
         beatTerakhir = now;
+        pertama = false;
       }
     }
 

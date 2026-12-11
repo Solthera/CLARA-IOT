@@ -62,7 +62,9 @@ export function SensorOverview({ data }: { data: Dashboard }) {
 
   useEffect(() => { void muat(); }, [muat]);
   useEffect(() => {
-    const id = setInterval(() => void muat(), 5000);
+    // 2 detik, sama dengan dashboard utama. Sebelumnya 5 detik, sehingga
+    // halaman ini terasa paling lambat berubah meski datanya sudah masuk.
+    const id = setInterval(() => void muat(), 2000);
     return () => clearInterval(id);
   }, [muat]);
 
