@@ -125,7 +125,22 @@ export function createStationCollector({ pool, mqtt, now = () => new Date() }) {
       return { ok: true, rejected: true };
     }
 
-    if (nama !== 'lane_reset') return { ok: true, ignored: true };
+    if (nama !== 'lane_reset') {
+      // Saklar RFID dinyalakan/dimatikan dari perintah. Dicatat supaya saat
+      // menelusuri "kenapa kartu tidak terbaca" jelas apakah fiturnya memang
+      // sedang mati atau modulnya gagal.
+      if (nama === 'rfid') {
+        const on = body.on === true;
+        await pool.query(
+          `INSERT INTO events (timestamp, source, level, title, detail)
+           VALUES ($1,'device','info',$2,$3)`,
+          [new Date(), on ? 'RFID dinyalakan' : 'RFID dimatikan',
+           on ? 'Modul RC522 terdeteksi dan task pembaca aktif.' : 'Task pembaca berhenti; kartu tidak akan terbaca.'],
+        ).catch(err => console.error('[station] gagal menulis event rfid:', err.message));
+        return { ok: true, rfid: on };
+      }
+      return { ok: true, ignored: true };
+    }
     const lane = String(body.lane ?? '?');
     if (!['r', 'g', 'b', 'all'].includes(lane)) return { ok: false, reason: 'lane' };
     await pool.query(

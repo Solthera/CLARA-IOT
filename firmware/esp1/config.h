@@ -43,6 +43,14 @@
 #define IR_DEBOUNCE_MS 150
 #define RFID_JEDA_MS 2000 // kartu sama diabaikan selama ini
 
+// RFID (RC522) MATI secara default.
+// Alasannya: modul yang tidak terpasang/bermasalah membuat SPI dipakai terus
+// dan pembacaan kartu gagal berulang-ulang, sementara fitur ini belum dipakai
+// di alur sortir. Nyalakan lewat perintah MQTT:
+//   {"cmd":"rfid","on":true}   /  {"cmd":"rfid","on":false}
+// Pilihannya disimpan di NVS, jadi bertahan setelah reboot.
+#define RFID_AKTIF_DEFAULT 0
+
 // Batas hue (derajat) untuk klasifikasi 11 kelas.
 #define H_PINK_KE_MERAH 325
 #define H_MERAH_KE_ORANYE 15

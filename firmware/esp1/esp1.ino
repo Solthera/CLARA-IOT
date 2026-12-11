@@ -269,6 +269,53 @@ static volatile int ridHasil = -1; // -1 belum, 0 gagal, 1 granted
 static String uidTerakhir;
 static uint32_t uidWaktu = 0;
 
+// ── Saklar RFID ─────────────────────────────────────────────────────────────
+// RFID mati secara default (lihat RFID_AKTIF_DEFAULT). Modul RC522 yang tidak
+// terpasang tidak boleh menghentikan boot: stasiun tetap harus bisa membaca
+// warna dan menghitung lajur walau RFID belum dipakai.
+static volatile bool rfidAktif = false;
+static bool rfidHwSiap = false;
+static bool rfidTaskDibuat = false;
+
+static bool rfidMuatPreferensi() {
+  pref.begin("rfid", true);
+  const bool on = pref.getBool("on", RFID_AKTIF_DEFAULT != 0);
+  pref.end();
+  return on;
+}
+
+static void rfidSimpanPreferensi(bool on) {
+  pref.begin("rfid", false);
+  pref.putBool("on", on);
+  pref.end();
+}
+
+/** Inisialisasi SPI + RC522 lalu buat task pembaca. Aman dipanggil berulang. */
+static bool rfidMulai() {
+  if (!rfidHwSiap) {
+    SPI.begin(PIN_RFID_SCK, PIN_RFID_MISO, PIN_RFID_MOSI, PIN_RFID_SS);
+    rfid.PCD_Init();
+    const byte ver = rfid.PCD_ReadRegister(MFRC522::VersionReg);
+    if (ver == 0x00 || ver == 0xFF) {
+      Serial.println("[rfid] RC522 tidak terdeteksi — cek wiring & pastikan 3.3V");
+      return false;
+    }
+    Serial.printf("[rfid] RC522 OK (0x%02X)\n", ver);
+    rfidHwSiap = true;
+  }
+  rfidAktif = true;
+  if (!rfidTaskDibuat) {
+    xTaskCreate(taskRFID, "rfid", 4096, nullptr, 1, nullptr);
+    rfidTaskDibuat = true;
+  }
+  return true;
+}
+
+static void rfidHentikan() {
+  rfidAktif = false;
+  Serial.println("[rfid] dimatikan");
+}
+
 static void ridSiapkan() {
   const time_t now = time(nullptr);
   if (now >= 1700000000) {
@@ -302,6 +349,7 @@ static void rfidKirim(const String &uid) {
 // menahan pembacaan warna.
 static void taskRFID(void *) {
   for (;;) {
+    if (!rfidAktif) { vTaskDelay(pdMS_TO_TICKS(250)); continue; }
     if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) {
       String uid = "";
       for (byte i = 0; i < rfid.uid.size; i++) {
@@ -365,6 +413,29 @@ static void onMqttEvent(void *, esp_event_base_t, int32_t id, void *data) {
         if (payload.indexOf("calibrate") >= 0) {
           Serial.println("[cmd] calibrate");
           kalibrasi();
+        } else if (payload.indexOf("\"rfid\"") >= 0) {
+          // {"cmd":"rfid","on":true|false}
+          // Default MATI. Menyalakan akan mencoba inisialisasi RC522; kalau
+          // modul tidak ada, perintah gagal tapi stasiun tetap jalan.
+          const bool nyalakan = payload.indexOf("\"on\":true") >= 0;
+          if (nyalakan) {
+            const bool ok = rfidMulai();
+            rfidSimpanPreferensi(ok);
+            char ev[96];
+            snprintf(ev, sizeof ev,
+                     "{\"event\":\"rfid\",\"on\":%s,\"ts\":%llu}",
+                     ok ? "true" : "false", (unsigned long long)epochMs());
+            if (!publish(TOPIC_EVENT, ev)) bufferSimpan(TOPIC_EVENT, ev);
+            Serial.printf("[cmd] rfid %s\n", ok ? "ON" : "GAGAL (modul tidak terdeteksi)");
+          } else {
+            rfidHentikan();
+            rfidSimpanPreferensi(false);
+            char ev[96];
+            snprintf(ev, sizeof ev,
+                     "{\"event\":\"rfid\",\"on\":false,\"ts\":%llu}",
+                     (unsigned long long)epochMs());
+            if (!publish(TOPIC_EVENT, ev)) bufferSimpan(TOPIC_EVENT, ev);
+          }
         } else if (payload.indexOf("reset") >= 0) {
           // Lane: "r", "g", "b", atau "all"/tanpa lane = ketiganya.
           //
@@ -527,14 +598,16 @@ void setup() {
     attachInterruptArg(irPin[i], isrIR, (void *)(intptr_t)i, IR_AKTIF_LOW ? FALLING : RISING);
   }
 
-  SPI.begin(PIN_RFID_SCK, PIN_RFID_MISO, PIN_RFID_MOSI, PIN_RFID_SS);
-  rfid.PCD_Init();
-  const byte ver = rfid.PCD_ReadRegister(MFRC522::VersionReg);
-  if (ver == 0x00 || ver == 0xFF) {
-    Serial.println("[rfid] RC522 tidak terdeteksi — cek wiring & pastikan 3.3V");
+  // RFID tidak lagi diinisialisasi di sini. Modul RC522 yang tidak terpasang
+  // dulu membuat boot berhenti di SPI/PCD_Init, padahal warna & lajur tidak
+  // membutuhkannya. Sekarang RFID menyala hanya kalau disuruh:
+  //   - preferensi NVS menyimpan 'on', atau
+  //   - perintah MQTT {"cmd":"rfid","on":true}
+  ridSiapkan(); // rid harus unik lintas reboot — lihat catatan di atas
+  if (rfidMuatPreferensi()) {
+    if (!rfidMulai()) Serial.println("[rfid] gagal dinyalakan — lanjut tanpa RFID");
   } else {
-    Serial.printf("[rfid] RC522 OK (0x%02X)\n", ver);
-    xTaskCreate(taskRFID, "rfid", 4096, nullptr, 1, nullptr);
+    Serial.println("[rfid] mati (default) — nyalakan: {\"cmd\":\"rfid\",\"on\":true}");
   }
 
   if (!tcs.begin(TCS34725_ADDRESS, &Wire)) {
@@ -544,8 +617,6 @@ void setup() {
   setStep(1);
   if (digitalRead(PIN_BTN) == LOW || !muatKalibrasi()) kalibrasi();
   else Serial.println("[kal] data kalibrasi dimuat dari NVS");
-
-  ridSiapkan(); // rid harus unik lintas reboot — lihat catatan di atas
 
   // MQTT: wss wajib, karena broker dijangkau lewat Cloudflare Tunnel.
   char uri[] = MQTT_URI;
