@@ -24,13 +24,13 @@ SPI flash… cannot be used as regular GPIOs") dan ESP Hardware Design Guideline
 
 | Fungsi | GPIO | Catatan |
 |---|---|---|
-| TCS34725 **SDA** | **21** | pin I2C bawaan ESP32 |
-| TCS34725 **SCL** | **22** | pin I2C bawaan ESP32 |
+| ~~TCS34725 SDA~~ | ~~21~~ | **SUDAH PINDAH KE ESP2.** Pin kini bebas. |
+| ~~TCS34725 SCL~~ | ~~22~~ | **SUDAH PINDAH KE ESP2.** Pin kini bebas. |
 | IR lajur **R** | **32** | ADC1, aman, punya pull-up internal |
 | IR lajur **G** | **33** | ADC1, aman, punya pull-up internal |
 | IR lajur **B** | **25** | aman, punya pull-up internal |
 | **LED** penerangan | **4** | PWM (ledc) |
-| **Tombol** kalibrasi | **27** | ke GND, `INPUT_PULLUP` |
+| ~~Tombol kalibrasi~~ | ~~27~~ | **Ikut pindah** bersama TCS. Pin kini bebas. |
 | RFID **SS** | **5** | VSPI default, strapping tapi aman sebagai output |
 | RFID **SCK** | **18** | VSPI default |
 | RFID **MISO** | **19** | VSPI default |
@@ -58,21 +58,15 @@ GPIO 16, 17               tidak ada di 30-pin; PSRAM di WROVER
                     ┌──────────────────────────┐
                     │   ESP32 DevKit (30 pin)  │
                     │                          │
-   TCS34725         │                          │
-   ┌────────┐       │                          │
-   │ VIN ───┼───────┤ 3V3                      │
-   │ GND ───┼───────┤ GND                      │
-   │ SDA ───┼───────┤ GPIO21                   │
-   │ SCL ───┼───────┤ GPIO22                   │
-   └────────┘       │                          │
+   (TCS34725 pindah ke ESP2 — lihat
+    firmware/tcs-backup/README.md)            │
+                    │                          │
                     │                          │
    LED (penerangan) │                          │
    ──[220Ω]─────────┤ GPIO4                    │
    ─────────────────┤ GND                      │
                     │                          │
-   Tombol           │                          │
-   ──[tombol]───────┤ GPIO27                   │
-   ─────────────────┤ GND                      │
+   (tombol kalibrasi ikut pindah ke ESP2)    │
                     │                          │
    IR R             │                          │
    OUT ─────────────┤ GPIO32                   │
@@ -103,13 +97,12 @@ GPIO 16, 17               tidak ada di 30-pin; PSRAM di WROVER
 
 - **RC522 hanya 3.3 V.** Memberinya 5 V merusak modulnya. Ini kesalahan paling
   sering pada proyek RFID.
-- Tiga modul IR + RC522 + TCS34725 bisa menarik ~120 mA. Regulator 3.3 V di
-  DevKit (AMS1117) mampu sampai ~600 mA, tapi panas. Kalau LED penerangan
-  dinyalakan penuh (255), tambahkan catu 3.3 V eksternal atau turunkan
-  `LED_DUTY`.
-- **Jangan menaruh kabel I2C lebih dari ~30 cm** tanpa pull-up tambahan.
-  TCS34725 punya pull-up 10 kΩ bawaan; kabel panjang membuat sinyal rusak dan
-  pembacaan warna jadi acak.
+- Tiga modul IR + RC522 bisa menarik ~70 mA. Regulator 3.3 V di DevKit
+  (AMS1117) mampu sampai ~600 mA, tapi panas. Kalau LED penerangan dinyalakan
+  penuh (255), tambahkan catu 3.3 V eksternal atau turunkan `LED_DUTY`.
+- **Tidak ada lagi jalur I2C di ESP1.** TCS34725 sudah pindah ke ESP2, jadi
+  batas panjang kabel I2C (~30 cm) tidak berlaku di board ini. Itu sekarang
+  tanggung jawab wiring ESP2.
 
 ---
 
@@ -118,7 +111,7 @@ GPIO 16, 17               tidak ada di 30-pin; PSRAM di WROVER
 | Komponen | Jumlah | Catatan |
 |---|---|---|
 | ESP32 DevKit WROOM-32 | 1 | 30 atau 38 pin |
-| TCS34725 | 1 | alamat I2C 0x29 |
+| ~~TCS34725~~ | ~~1~~ | **Ikut ke ESP2** |
 | Modul IR obstacle (comparator) | 3 | keluaran digital |
 | RC522 | 1 | **3.3 V** |
 | LED putih + resistor 220 Ω | 1 | penerangan objek |
@@ -133,12 +126,13 @@ Merakit semuanya lalu menyalakan membuat sulit tahu bagian mana yang salah.
 Urutan yang disarankan, tiap langkah diuji sendiri:
 
 1. **ESP32 saja** → upload blink ke GPIO4. Pastikan bisa flash.
-2. **+ TCS34725** → buka Serial Monitor 115200, harus muncul "Sensor OK" dan
-   nilai R/G/B berubah saat objek diganti.
-3. **+ 3 IR** → halangi tiap sensor, angka `M= / K= / B=` harus bertambah satu.
-4. **+ RC522** → tap kartu, UID muncul di Serial.
-5. **+ WiFi** → firmware mencetak IP dan waktu NTP.
-6. **+ MQTT** → cek `/api/health` di web: `mqtt: connected`, lalu tap kartu dan
+2. **+ 3 IR** → halangi tiap sensor, angka `r= / g= / b=` harus bertambah satu.
+   (Sensor warna TCS34725 sudah tidak ada di board ini — pengujiannya di ESP2.)
+3. **+ RC522** → nyalakan lewat `{"cmd":"rfid","on":true}`, tap kartu, UID
+   muncul di Serial. Default mati supaya modul yang tidak terpasang tidak
+   menghalangi boot.
+4. **+ WiFi** → firmware mencetak IP dan waktu NTP.
+5. **+ MQTT** → cek `/api/health` di web: `mqtt: connected`, lalu tap kartu dan
    lihat barisnya muncul di halaman RFID.
 
 Kalau langkah 3 gagal padahal langkah 2 jalan, masalahnya di IR — bukan di I2C.

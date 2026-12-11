@@ -1,5 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════════════
-//  CLARA — ESP1: stasiun sensor (3x IR lajur, TCS34725, RC522 RFID)
+//  CLARA — ESP1: stasiun penghitung lajur (3x IR) + RC522 RFID (opt-in)
+//  Sensor warna TCS34725 sudah dipindah ke ESP2 — lihat firmware/tcs-backup/
 //  Target: ESP32 DevKit WROOM-32 (BUKAN S3). Lihat WIRING.md untuk peta pin.
 //
 //  Yang dikirim:
@@ -8,7 +9,7 @@
 //    clara/esp1/status        → retained, untuk indikator online di web
 //  Yang diterima:
 //    clara/esp1/rfid/result   → keputusan akses dari server
-//    clara/esp1/cmd           → perintah (calibrate / reset)
+//    clara/esp1/cmd           → perintah (reset lajur / rfid on-off)
 //
 //  Keputusan desain penting:
 //   · Semua I/O jaringan ada di task sendiri. Membaca warna butuh 154–600 ms
@@ -26,7 +27,6 @@
 #include <Preferences.h>
 #include <LittleFS.h>
 #include <time.h>
-#include <Adafruit_TCS34725.h>
 #include <MFRC522.h>
 #include "mqtt_client.h" // ESP-IDF MQTT: satu-satunya yang mendukung wss di Arduino
 #include "esp_crt_bundle.h" // root CA bawaan core, untuk verifikasi server wss
@@ -34,7 +34,6 @@
 #include "secrets.h"
 
 // ── Objek global ────────────────────────────────────────────────────────────
-Adafruit_TCS34725 tcs = Adafruit_TCS34725(TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_4X);
 Preferences pref;
 MFRC522 rfid(PIN_RFID_SS, PIN_RFID_RST);
 
@@ -129,116 +128,6 @@ static uint64_t epochMs() {
   const time_t now = time(nullptr);
   if (now < 1700000000) return 0; // jam belum valid
   return (uint64_t)now * 1000ULL + (millis() % 1000);
-}
-
-// ── Warna: kalibrasi putih di NVS ───────────────────────────────────────────
-struct Step { uint8_t atime; tcs34725Gain_t gain; float cycles; float gainX; };
-static const Step steps[] = {
-  {TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_1X, 64, 1},
-  {TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_4X, 64, 4},
-  {TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_16X, 64, 16},
-  {TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_60X, 64, 60},
-  {TCS34725_INTEGRATIONTIME_600MS, TCS34725_GAIN_60X, 250, 60},
-};
-static const int N_STEP = 5;
-static int stepNow = 1;
-static uint16_t cTerakhir = 0;
-static float wR = 1, wG = 1, wB = 1;
-
-static void setStep(int i) {
-  stepNow = i;
-  tcs.setIntegrationTime(steps[i].atime);
-  tcs.setGain(steps[i].gain);
-  delay((int)(steps[i].cycles * 2.4 * 2) + 20);
-}
-
-static void bacaMentah(uint16_t &r, uint16_t &g, uint16_t &b, uint16_t &c) {
-  delay((int)(steps[stepNow].cycles * 2.4) + 10);
-  tcs.getRawData(&r, &g, &b, &c);
-}
-
-static void autoExposure() {
-  for (int i = 0; i < 10; i++) {
-    uint16_t r, g, b, c;
-    bacaMentah(r, g, b, c);
-    if (c > 55000 && stepNow > 0) setStep(stepNow - 1);
-    else if (c < 9000 && stepNow < N_STEP - 1) setStep(stepNow + 1);
-    else break;
-  }
-}
-
-static void bacaRate(float &r, float &g, float &b, int n) {
-  autoExposure();
-  float sr = 0, sg = 0, sb = 0;
-  uint16_t R, G, B, C;
-  for (int i = 0; i < n; i++) {
-    bacaMentah(R, G, B, C);
-    sr += R; sg += G; sb += B;
-    cTerakhir = C;
-  }
-  const float expo = steps[stepNow].cycles * steps[stepNow].gainX;
-  r = sr / n / expo;
-  g = sg / n / expo;
-  b = sb / n / expo;
-}
-
-static void kalibrasi() {
-  Serial.println("[kal] hadapkan ke kertas putih — 5 detik…");
-  delay(5000);
-  bacaRate(wR, wG, wB, 10);
-  pref.begin("kal2", false);
-  pref.putFloat("wR", wR);
-  pref.putFloat("wG", wG);
-  pref.putFloat("wB", wB);
-  pref.putBool("ada", true);
-  pref.end();
-  Serial.printf("[kal] selesai: wR=%.4f wG=%.4f wB=%.4f\n", wR, wG, wB);
-  bufferSimpan(TOPIC_STATUS, "{\"msg\":\"calibrated\"}");
-}
-
-static bool muatKalibrasi() {
-  pref.begin("kal2", true);
-  const bool ada = pref.getBool("ada", false);
-  if (ada) {
-    wR = pref.getFloat("wR");
-    wG = pref.getFloat("wG");
-    wB = pref.getFloat("wB");
-  }
-  pref.end();
-  return ada;
-}
-
-static int keByte(float rn) {
-  float x = constrain(rn, 0.0f, 1.0f);
-  x = powf(x, 1.0f / 2.2f);
-  return (int)(x * 255.0f + 0.5f);
-}
-
-// Klasifikasi 11 kelas. Server hanya memilah 3, tapi ini sengaja dipertahankan
-// supaya laporan bisa menunjukkan daya beda sensor yang sebenarnya.
-static const char *namaWarna(float r, float g, float b, float &h, float &s, float &v) {
-  const float mx = max(r, max(g, b)), mn = min(r, min(g, b));
-  const float d = mx - mn;
-  v = mx;
-  s = (mx <= 0) ? 0 : d / mx;
-  h = 0;
-  if (d > 0) {
-    if (mx == r) h = 60 * fmodf(((g - b) / d), 6);
-    else if (mx == g) h = 60 * (((b - r) / d) + 2);
-    else h = 60 * (((r - g) / d) + 4);
-    if (h < 0) h += 360;
-  }
-  if (v < V_HITAM) return "HITAM";
-  if (s < S_ABU && v > V_PUTIH) return "PUTIH";
-  if (s < S_ABU) return "ABU-ABU";
-  if (h < H_MERAH_KE_ORANYE || h >= H_PINK_KE_MERAH) return "MERAH";
-  if (h < H_ORANYE_KE_KUNING) return "ORANYE";
-  if (h < H_KUNING_KE_HIJAU) return "KUNING";
-  if (h < H_HIJAU_KE_CYAN) return "HIJAU";
-  if (h < H_CYAN_KE_BIRU) return "CYAN";
-  if (h < H_BIRU_KE_UNGU) return "BIRU";
-  if (h < H_UNGU_KE_PINK) return "UNGU";
-  return "PINK";
 }
 
 // ── RFID: request-response lewat MQTT ───────────────────────────────────────
@@ -410,10 +299,10 @@ static void onMqttEvent(void *, esp_event_base_t, int32_t id, void *data) {
         Serial.printf("[rfid] verdict rid=%llu → %s\n",
                       (unsigned long long)rid, ridHasil ? "diterima" : "ditolak");
       } else if (topic == TOPIC_CMD) {
-        if (payload.indexOf("calibrate") >= 0) {
-          Serial.println("[cmd] calibrate");
-          kalibrasi();
-        } else if (payload.indexOf("\"rfid\"") >= 0) {
+        // "calibrate" sudah tidak dilayani: TCS34725 pindah ke ESP2, jadi
+        // tidak ada lagi yang perlu dikalibrasi di sini. Perintah itu sekarang
+        // diabaikan, bukan dihapus diam-diam dari dokumentasi topik.
+        if (payload.indexOf("\"rfid\"") >= 0) {
           // {"cmd":"rfid","on":true|false}
           // Default MATI. Menyalakan akan mencoba inisialisasi RC522; kalau
           // modul tidak ada, perintah gagal tapi stasiun tetap jalan.
@@ -485,71 +374,54 @@ static void onMqttEvent(void *, esp_event_base_t, int32_t id, void *data) {
   }
 }
 
-// ── Task sensor: baca warna + kirim bila ada yang berubah ───────────────────
+// ── Task lajur: kirim hitungan IR bila berubah ───────────────────────────────
+// Sensor warna (TCS34725) sudah dipindah ke ESP2, jadi task ini tidak lagi
+// membaca I2C. Yang dikirim hanya hitungan tiga lajur — itu saja yang dimiliki
+// ESP1 sekarang.
 static void taskSensor(void *) {
-  char kelasLalu[12] = "";
   uint32_t hitungLalu[3] = {0, 0, 0};
   bool pertama = true;
   uint32_t beatTerakhir = 0;
 
   for (;;) {
-    float r, g, b;
-    bacaRate(r, g, b, 1);
-
-    const int R = keByte(r / wR);
-    const int G = keByte(g / wG);
-    const int B = keByte(b / wB);
-
-    float h, s, v;
-    const char *kelas = namaWarna(r / wR, g / wG, b / wB, h, s, v);
-
     // Snapshot penghitung. ISR bisa menaikkannya di tengah pembacaan, jadi
     // ketiga nilai diambil dengan interrupt dimatikan sesaat — supaya yang
-    // dikirim adalah keadaan yang benar-benar terjadi pada satu titik waktu,
-    // bukan campuran sebelum/sesudah satu objek lewat.
+    // dikirim adalah keadaan satu titik waktu, bukan campuran sebelum/sesudah
+    // satu objek lewat.
     uint32_t hitungKini[3];
     noInterrupts();
     for (int i = 0; i < 3; i++) hitungKini[i] = hitung[i];
     interrupts();
 
     const uint32_t now = millis();
-    const bool warnaBerubah = strcmp(kelas, kelasLalu) != 0;
-    // Hitungan lajur juga memicu kiriman. Sebelumnya hanya perubahan WARNA
-    // yang memicu, sehingga objek yang lewat lajur tapi warnanya sama tidak
-    // dilaporkan sampai heartbeat 10 detik — halaman lajur IR terasa macet
-    // padahal sensornya bekerja normal.
     const bool lajurBerubah = hitungKini[0] != hitungLalu[0]
                            || hitungKini[1] != hitungLalu[1]
                            || hitungKini[2] != hitungLalu[2];
     const bool heartbeat = now - beatTerakhir >= HEARTBEAT_MS;
 
-    if (pertama || warnaBerubah || lajurBerubah || heartbeat) {
+    if (pertama || lajurBerubah || heartbeat) {
       const uint64_t ts = epochMs();
       if (ts) {
-        char p[256];
+        char p[192];
         snprintf(p, sizeof p,
-                 "{\"device_id\":\"%s\",\"ts\":%llu,\"r\":%d,\"g\":%d,\"b\":%d,"
-                 "\"color_raw\":\"%s\",\"exposure\":%d,"
+                 "{\"device_id\":\"%s\",\"ts\":%llu,"
                  "\"counts\":{\"r\":%lu,\"g\":%lu,\"b\":%lu}}",
-                 DEVICE_ID, (unsigned long long)ts, R, G, B, kelas, stepNow,
+                 DEVICE_ID, (unsigned long long)ts,
                  (unsigned long)hitungKini[0], (unsigned long)hitungKini[1], (unsigned long)hitungKini[2]);
 
-        // Dibatasi BACA_WARNA_MS: lajur berubah paling cepat satu kiriman per
-        // 1,5 detik, jadi lonjakan objek tidak membanjiri broker.
+        // Dibatasi BACA_LAJUR_MS: maksimal satu kiriman per siklus, jadi
+        // lonjakan objek tidak membanjiri broker (internet lewat hotspot).
         if (!publish(TOPIC_TELEMETRY, p)) bufferSimpan(TOPIC_TELEMETRY, p);
-        else if (warnaBerubah) Serial.printf("[kirim] %s rgb(%d,%d,%d)\n", kelas, R, G, B);
         else if (lajurBerubah) Serial.printf("[kirim] lajur r=%lu g=%lu b=%lu\n",
                  (unsigned long)hitungKini[0], (unsigned long)hitungKini[1], (unsigned long)hitungKini[2]);
 
-        snprintf(kelasLalu, sizeof kelasLalu, "%s", kelas);
         for (int i = 0; i < 3; i++) hitungLalu[i] = hitungKini[i];
         beatTerakhir = now;
         pertama = false;
       }
     }
 
-    if (cTerakhir >= 64000) Serial.println("[!] saturasi — kecilkan LED_DUTY");
-    vTaskDelay(pdMS_TO_TICKS(BACA_WARNA_MS));
+    vTaskDelay(pdMS_TO_TICKS(BACA_LAJUR_MS));
   }
 }
 
@@ -588,10 +460,11 @@ void setup() {
   timeSynced = now >= 1700000000;
   Serial.printf("[ntp] %s\n", timeSynced ? "waktu tersinkron" : "GAGAL — data akan ditahan");
 
-  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  // I2C dan tombol kalibrasi ikut dihapus: keduanya hanya dipakai TCS34725
+  // yang sekarang ada di ESP2. LED penerangan tetap dinyalakan — kalau nanti
+  // sensor warna tetap di ESP1 (belum dipindah), objek masih tersorot.
   ledcAttach(PIN_LED, 5000, 8);
   ledcWrite(PIN_LED, LED_DUTY);
-  pinMode(PIN_BTN, INPUT_PULLUP);
 
   for (int i = 0; i < 3; i++) {
     pinMode(irPin[i], INPUT_PULLUP);
@@ -609,14 +482,6 @@ void setup() {
   } else {
     Serial.println("[rfid] mati (default) — nyalakan: {\"cmd\":\"rfid\",\"on\":true}");
   }
-
-  if (!tcs.begin(TCS34725_ADDRESS, &Wire)) {
-    Serial.println("[tcs] sensor tidak terdeteksi — cek SDA=21 SCL=22");
-    while (true) delay(1000);
-  }
-  setStep(1);
-  if (digitalRead(PIN_BTN) == LOW || !muatKalibrasi()) kalibrasi();
-  else Serial.println("[kal] data kalibrasi dimuat dari NVS");
 
   // MQTT: wss wajib, karena broker dijangkau lewat Cloudflare Tunnel.
   char uri[] = MQTT_URI;

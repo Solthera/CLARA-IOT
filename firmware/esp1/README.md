@@ -1,6 +1,9 @@
 # Firmware ESP1 — cara build dan upload
 
-Stasiun sensor: 3× IR lajur, 1× TCS34725, 1× RC522 RFID.
+Stasiun penghitung lajur: 3× IR lajur + 1× RC522 RFID (opt-in).
+
+Sensor warna TCS34725 **sudah dipindah ke ESP2**; kodenya diarsipkan di
+`firmware/tcs-backup/`.
 Target board: **ESP32 DevKit WROOM-32** (bukan S3).
 
 **Wiring wajib dibaca lebih dulu: [WIRING.md](WIRING.md).** Peta pin di kode ini
@@ -14,7 +17,7 @@ biasa gagal boot karena terpakai flash internal.
 ### Arduino IDE
 1. Board manager → pasang **esp32 by Espressif** (diuji dengan 3.3.12).
 2. Library manager → pasang:
-   - `Adafruit TCS34725` (1.4.4)
+   - ~~`Adafruit TCS34725`~~ — tidak dipakai lagi di board ini
    - `MFRC522` (1.4.12)
    - `Adafruit BusIO` (terpasang otomatis)
 3. Board: **ESP32 Dev Module**. Flash size 4 MB, partition default.
@@ -26,7 +29,7 @@ ESP-IDF yang sudah ada di dalam core ESP32.
 
 ```bash
 arduino-cli core install esp32:esp32
-arduino-cli lib install "Adafruit TCS34725" "MFRC522"
+arduino-cli lib install "MFRC522"
 
 # kompilasi
 cd firmware

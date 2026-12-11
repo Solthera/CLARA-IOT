@@ -94,6 +94,46 @@ describe('validateStationReading', () => {
       assert.ok(validateStationReading(bad).errors.length, `${JSON.stringify(bad)} seharusnya ditolak`);
     }
   });
+
+  // ── Telemetri tanpa warna ────────────────────────────────────────────────
+  // TCS34725 pindah ke ESP2, jadi ESP1 hanya mengirim hitungan lajur. Kalau
+  // validasi masih mewajibkan color_raw, SELURUH telemetri ESP1 akan ditolak
+  // dan dashboard terlihat mati padahal alatnya bekerja.
+  describe('telemetri hitungan saja (tanpa warna)', () => {
+    const lajurSaja = { device_id: 'CLARA-ESP1', ts: 1796950000000, counts: { r: 9, g: 0, b: 9 } };
+
+    test('payload counts-only diterima', () => {
+      const { errors, data } = validateStationReading(lajurSaja);
+      assert.deepEqual(errors, [], 'payload lajur saja harus lolos');
+      assert.deepEqual(data.counts, { r: 9, g: 0, b: 9 });
+      assert.equal(data.colorRaw, null, 'tidak ada warna -> null, bukan string kosong');
+      assert.equal(data.colorBin, null);
+    });
+
+    test('counts-only tetap divalidasi angkanya', () => {
+      assert.ok(validateStationReading({ ...lajurSaja, counts: { r: -1, g: 0, b: 0 } }).errors.length);
+      assert.ok(validateStationReading({ ...lajurSaja, counts: { r: 1 } }).errors.length);
+    });
+
+    test('payload tanpa warna DAN tanpa counts ditolak', () => {
+      // Menerimanya berarti menulis baris kosong ke database.
+      const { errors } = validateStationReading({ device_id: 'CLARA-ESP1', ts: 1796950000000 });
+      assert.ok(errors.length, 'payload kosong harus ditolak');
+    });
+
+    test('warna setengah-setengah tetap ditolak', () => {
+      // r ada tapi color_raw tidak = payload rusak, bukan "tanpa warna".
+      // Kalau ini diterima, deteksi akan tercatat dengan kelas kosong.
+      const { errors } = validateStationReading({ ...lajurSaja, r: 10, g: 20, b: 30 });
+      assert.ok(errors.length, 'r/g/b tanpa color_raw harus ditolak');
+    });
+
+    test('payload warna lengkap tetap berjalan seperti biasa', () => {
+      const { errors, data } = validateStationReading(dasar);
+      assert.deepEqual(errors, []);
+      assert.equal(data.colorBin, 'Merah');
+    });
+  });
 });
 
 describe('metrik penghitung lajur', () => {
@@ -150,27 +190,24 @@ describe('reset per-lajur di firmware', () => {
 // ── Kapan firmware mengirim telemetri ───────────────────────────────────────
 // Replika keputusan di taskSensor(). Salah di sini berarti data tidak terkirim
 // (layar terasa macet) atau terkirim terlalu sering (boros kuota hotspot).
-function harusKirim({ kelas, kelasLalu, hitungKini, hitungLalu, msSejakBeat, pertama = false }) {
-  const warnaBerubah = kelas !== kelasLalu;
+//
+// ESP1 tidak lagi membaca warna (TCS34725 pindah ke ESP2), jadi pemicunya
+// tinggal tiga: kiriman pertama, hitungan lajur berubah, dan heartbeat.
+function harusKirim({ hitungKini, hitungLalu, msSejakBeat, pertama = false }) {
   const lajurBerubah = hitungKini.some((v, i) => v !== hitungLalu[i]);
   const heartbeat = msSejakBeat >= 10000;
-  return pertama || warnaBerubah || lajurBerubah || heartbeat;
+  return pertama || lajurBerubah || heartbeat;
 }
 
-const basis = { kelas: 'BIRU', kelasLalu: 'BIRU', hitungKini: [5,0,9], hitungLalu: [5,0,9], msSejakBeat: 1500 };
+const basis = { hitungKini: [5,0,9], hitungLalu: [5,0,9], msSejakBeat: 1500 };
 
 describe('pemicu kirim telemetri', () => {
   test('diam total tidak mengirim (menunggu heartbeat)', () => {
     assert.equal(harusKirim(basis), false);
   });
 
-  test('warna berubah langsung mengirim', () => {
-    assert.equal(harusKirim({ ...basis, kelas: 'MERAH' }), true);
-  });
-
-  test('hitungan lajur berubah langsung mengirim walau warna sama', () => {
-    // Inilah yang sebelumnya tidak terjadi: objek lewat lajur R saat warna
-    // tetap BIRU, dan datanya tertahan sampai heartbeat 10 detik.
+  test('hitungan lajur berubah langsung mengirim', () => {
+    // Objek lewat lajur mana pun langsung terkirim, tidak menunggu heartbeat.
     assert.equal(harusKirim({ ...basis, hitungKini: [6,0,9] }), true);
     assert.equal(harusKirim({ ...basis, hitungKini: [5,1,9] }), true);
     assert.equal(harusKirim({ ...basis, hitungKini: [5,0,10] }), true);
@@ -182,10 +219,10 @@ describe('pemicu kirim telemetri', () => {
   });
 
   test('kiriman pertama selalu dikirim', () => {
-    assert.equal(harusKirim({ ...basis, kelas: '', kelasLalu: '', hitungKini: [0,0,0], hitungLalu: [0,0,0], pertama: true }), true);
+    assert.equal(harusKirim({ ...basis, hitungKini: [0,0,0], hitungLalu: [0,0,0], pertama: true }), true);
   });
 
-  test('laju maksimum dibatasi BACA_WARNA_MS, bukan per objek', () => {
+  test('laju maksimum dibatasi BACA_LAJUR_MS, bukan per objek', () => {
     // 100 objek dalam 1,5 detik tetap menghasilkan 1 kiriman, karena kiriman
     // hanya dipicu sekali per putaran loop (1,5 detik).
     const banyak = { ...basis, hitungKini: [105,0,9], hitungLalu: [5,0,9] };

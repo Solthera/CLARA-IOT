@@ -120,20 +120,34 @@ export function validateStationReading(body) {
   const ts = Number(body.ts);
   if (!Number.isFinite(ts) || ts <= 0) errors.push('ts harus epoch milidetik');
 
-  // Kanál: jangan pakai Number() langsung. Number(null), Number(''), dan
-  // Number([]) semuanya menghasilkan 0 — jadi payload rusak akan diterima
-  // sebagai "hitam sempurna" tanpa error. Nilai 0 yang SAH juga ada, jadi
-  // tipenya harus diperiksa dulu, bukan nilainya.
-  for (const key of ['r', 'g', 'b']) {
-    const raw = body[key];
-    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 255) {
-      errors.push(`${key} harus bilangan bulat 0-255`);
-    }
-  }
-  const ch = ['r', 'g', 'b'].map(k => body[k]);
+  // ── Warna: OPSIONAL ──────────────────────────────────────────────────────
+  // TCS34725 sudah dipindah ke ESP2, jadi ESP1 hanya mengirim hitungan lajur.
+  // Payload yang membawa warna tetap divalidasi penuh; payload yang TIDAK
+  // membawanya diterima sebagai "hitungan saja".
+  //
+  // Aturannya: kalau salah satu field warna muncul, ketiganya harus sah.
+  // Setengah-setengah (misalnya r ada tapi color_raw tidak) tetap ditolak —
+  // itu payload rusak, bukan payload tanpa warna.
+  const adaWarna = ['r', 'g', 'b', 'color_raw'].some(k => body[k] !== undefined);
+  let ch = [null, null, null];
+  let warnaRaw = null;
 
-  const raw = String(body.color_raw ?? '').toUpperCase();
-  if (!COLOR_CLASSES.includes(raw)) errors.push('color_raw bukan kelas yang dikenal');
+  if (adaWarna) {
+    // Kanál: jangan pakai Number() langsung. Number(null), Number(''), dan
+    // Number([]) semuanya menghasilkan 0 — jadi payload rusak akan diterima
+    // sebagai "hitam sempurna" tanpa error. Nilai 0 yang SAH juga ada, jadi
+    // tipenya harus diperiksa dulu, bukan nilainya.
+    for (const key of ['r', 'g', 'b']) {
+      const raw = body[key];
+      if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 255) {
+        errors.push(`${key} harus bilangan bulat 0-255`);
+      }
+    }
+    ch = ['r', 'g', 'b'].map(k => body[k]);
+
+    warnaRaw = String(body.color_raw ?? '').toUpperCase();
+    if (!COLOR_CLASSES.includes(warnaRaw)) errors.push('color_raw bukan kelas yang dikenal');
+  }
 
   if (body.exposure !== undefined) {
     const e = Number(body.exposure);
@@ -161,11 +175,19 @@ export function validateStationReading(body) {
     }
   }
 
+  // Payload harus membawa SALAH SATU: warna atau hitungan. Tanpa keduanya
+  // tidak ada yang bisa disimpan, dan menerimanya hanya akan menulis baris
+  // kosong ke database.
+  if (!adaWarna && countsBersih === null) {
+    errors.push('payload harus membawa color_raw atau counts');
+  }
+
   return {
     errors,
     data: errors.length ? null : {
       deviceId, ts, red: ch[0], green: ch[1], blue: ch[2],
-      colorRaw: raw, colorBin: colorToBin(raw),
+      colorRaw: warnaRaw,
+      colorBin: warnaRaw ? colorToBin(warnaRaw) : null,
       exposure: body.exposure === undefined ? null : Number(body.exposure),
       counts: countsBersih,
     },

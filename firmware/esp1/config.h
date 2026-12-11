@@ -8,12 +8,6 @@
 // Alasan lengkap: WIRING.md
 #pragma once
 
-// ── I2C (TCS34725) ──────────────────────────────────────────────────────────
-// 21/22 adalah pin I2C bawaan ESP32. GPIO8/9 (dipakai di versi S3) HARAM di
-// sini karena terhubung ke flash.
-#define PIN_I2C_SDA 21
-#define PIN_I2C_SCL 22
-
 // ── Sensor IR per lajur keluaran ────────────────────────────────────────────
 // Tiga lajur mengikuti kanal RGB: lajur 1 = R, lajur 2 = G, lajur 3 = B.
 // Semua punya pull-up internal dan bukan strapping pin.
@@ -24,11 +18,6 @@
 // ── LED penerangan objek (PWM) ──────────────────────────────────────────────
 #define PIN_LED 4
 #define LED_DUTY 255 // 0 = mati, 255 = penuh
-
-// ── Tombol kalibrasi ulang (ke GND) ─────────────────────────────────────────
-// GPIO27 bebas dari strapping; tombol yang menahan pin LOW saat boot pada
-// strapping pin bisa membuat ESP gagal masuk mode normal.
-#define PIN_BTN 27
 
 // ── RFID RC522 (SPI) ────────────────────────────────────────────────────────
 // Pin VSPI bawaan. RST sengaja di 13 (bebas), bukan 15 (strapping MTDO).
@@ -50,21 +39,6 @@
 //   {"cmd":"rfid","on":true}   /  {"cmd":"rfid","on":false}
 // Pilihannya disimpan di NVS, jadi bertahan setelah reboot.
 #define RFID_AKTIF_DEFAULT 0
-
-// Batas hue (derajat) untuk klasifikasi 11 kelas.
-#define H_PINK_KE_MERAH 325
-#define H_MERAH_KE_ORANYE 15
-#define H_ORANYE_KE_KUNING 50
-#define H_KUNING_KE_HIJAU 72
-#define H_HIJAU_KE_CYAN 160
-#define H_CYAN_KE_BIRU 200
-#define H_BIRU_KE_UNGU 270
-#define H_UNGU_KE_PINK 310
-
-// Batas warna netral (skala linear, setelah normalisasi putih).
-#define V_HITAM 0.09
-#define S_ABU 0.12
-#define V_PUTIH 0.60
 
 // ── Jaringan & broker ───────────────────────────────────────────────────────
 #define DEVICE_ID "CLARA-ESP1"
@@ -91,6 +65,6 @@
 // Kirim hanya saat klasifikasi berubah + heartbeat, supaya 4 jam operasi tidak
 // membanjiri database dengan nilai yang sama berulang-ulang.
 #define HEARTBEAT_MS 10000
-#define BACA_WARNA_MS 1500      // jeda antar pembacaan warna
+#define BACA_LAJUR_MS 1500      // jeda antar kiriman hitungan lajur
 #define RFID_TIMEOUT_MS 5000    // tunggu balasan verdict sebelum menyerah
 #define BUFFER_MAX_ENTRIES 200  // batas antrean offline di LittleFS

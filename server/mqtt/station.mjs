@@ -67,15 +67,22 @@ export function createStationCollector({ pool, mqtt, now = () => new Date() }) {
     }
 
     try {
-      // ON CONFLICT: perangkat mengirim ulang saat ACK hilang. Tanpa ini,
-      // satu objek bisa tercatat berkali-kali dan hitungan laporan membengkak.
-      const inserted = await pool.query(
-        `INSERT INTO detections (device_id, ts, red, green, blue, color_raw, color_bin, exposure)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-         ON CONFLICT (device_id, ts) DO NOTHING
-         RETURNING id`,
-        [data.deviceId, at, data.red, data.green, data.blue, data.colorRaw, data.colorBin, data.exposure],
-      );
+      // Esp1 sekarang hanya mengirim hitungan lajur (TCS34725 pindah ke ESP2).
+      // Baris detections hanya ditulis kalau payload benar-benar membawa warna.
+      // Tanpa penjagaan ini, setiap kiriman lajur akan menulis deteksi dengan
+      // red/green/blue null dan mencemari halaman warna.
+      let inserted = { rowCount: 0 };
+      if (data.colorRaw) {
+        // ON CONFLICT: perangkat mengirim ulang saat ACK hilang. Tanpa ini,
+        // satu objek bisa tercatat berkali-kali dan hitungan laporan membengkak.
+        inserted = await pool.query(
+          `INSERT INTO detections (device_id, ts, red, green, blue, color_raw, color_bin, exposure)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           ON CONFLICT (device_id, ts) DO NOTHING
+           RETURNING id`,
+          [data.deviceId, at, data.red, data.green, data.blue, data.colorRaw, data.colorBin, data.exposure],
+        );
+      }
 
       if (data.counts) {
         // Kumulatif: kirim apa adanya. Server tidak menghitung selisih karena

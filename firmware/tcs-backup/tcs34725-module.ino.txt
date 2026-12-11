@@ -1,0 +1,190 @@
+// ═══════════════════════════════════════════════════════════════════════════
+//  BACKUP: modul sensor warna TCS34725 — dari firmware/esp1
+//  Dipindahkan ke ESP2. File ini BUKAN sketch yang dikompilasi (akhiran .txt),
+//  jadi tidak akan ikut ter-build oleh arduino-cli.
+//
+//  Cara pakai di ESP2:
+//    1. Salin seluruh isi file ini ke dalam ESP2.ino (atau file .h sendiri).
+//    2. Pastikan I2C sudah diinisialisasi: Wire.begin(SDA, SCL);
+//    3. Salin konstanta yang dibutuhkan dari config.h (lihat README.md).
+//    4. Panggil setStep(1) sekali di setup, lalu muatKalibrasi().
+//    5. Ganti bufferSimpan(TOPIC_STATUS, ...) di kalibrasi() sesuai kebutuhan
+//       ESP2 — fungsi itu milik esp1.ino dan tidak ada di sini.
+//
+//  Yang TIDAK ikut ke sini: PIN_LED (lampu penerangan objek) dan PIN_BTN
+//  (tombol kalibrasi). Keduanya masih ada di ESP1. Kalau sensor pindah ke
+//  ESP2, lampu sebaiknya ikut pindah — kalau tidak, objek tidak tersorot dan
+//  pembacaan jadi gelap (gejala: exposure selalu mentok di step tertinggi).
+// ═══════════════════════════════════════════════════════════════════════════
+
+#include <Adafruit_TCS34725.h>
+
+// ── Objek global ────────────────────────────────────────────────────────────
+Adafruit_TCS34725 tcs = Adafruit_TCS34725(TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_4X);
+Preferences pref;   // NVS, untuk menyimpan kalibrasi putih
+
+// ── Tangga exposure ─────────────────────────────────────────────────────────
+// Lima tingkat, dari paling redup ke paling terang. Auto-exposure berjalan di
+// sini: kalau kanal clear (c) terlalu kecil, naik satu tingkat; kalau terlalu
+// besar (hampir jenuh), turun. Tanpa tangga ini, satu setelan tetap akan gagal
+// begitu pencahayaan ruangan berubah.
+//
+// cycles × gainX = pengali yang dipakai menormalkan hitungan mentah menjadi
+// nilai 0..1. Harus konsisten dengan atime/gain yang sedang aktif — kalau
+// tidak, R/G/B yang dikirim tidak sebanding antar tingkat exposure.
+struct Step { uint8_t atime; tcs34725Gain_t gain; float cycles; float gainX; };
+static const Step steps[] = {
+  {TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_1X, 64, 1},
+  {TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_4X, 64, 4},
+  {TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_16X, 64, 16},
+  {TCS34725_INTEGRATIONTIME_154MS, TCS34725_GAIN_60X, 64, 60},
+  {TCS34725_INTEGRATIONTIME_600MS, TCS34725_GAIN_60X, 250, 60},
+};
+static const int N_STEP = 5;
+static int stepNow = 1;
+static uint16_t cTerakhir = 0;   // kanal clear terakhir, untuk deteksi saturasi
+static float wR = 1, wG = 1, wB = 1;  // referensi putih hasil kalibrasi
+
+// ── Pembacaan mentah ────────────────────────────────────────────────────────
+static void setStep(int i) {
+  stepNow = i;
+  tcs.setIntegrationTime(steps[i].atime);
+  tcs.setGain(steps[i].gain);
+  // Tunggu integrasi selesai sebelum membaca: sensor akan mengembalikan nilai
+  // lama kalau dibaca terlalu cepat. Faktor 2 dipakai karena satu siklus butuh
+  // ~2,4 ms per unit cycles.
+  delay((int)(steps[i].cycles * 2.4 * 2) + 20);
+}
+
+static void bacaMentah(uint16_t &r, uint16_t &g, uint16_t &b, uint16_t &c) {
+  delay((int)(steps[stepNow].cycles * 2.4) + 10);
+  tcs.getRawData(&r, &g, &b, &c);
+}
+
+// ── Auto-exposure ───────────────────────────────────────────────────────────
+// Ambang 55000/9000 dari jangkauan 65535. Naik kalau terlalu gelap, turun kalau
+// hampir jenuh. Maksimal 10 langkah supaya tidak berputar tanpa henti.
+static void autoExposure() {
+  for (int i = 0; i < 10; i++) {
+    uint16_t r, g, b, c;
+    bacaMentah(r, g, b, c);
+    if (c > 55000 && stepNow > 0) setStep(stepNow - 1);
+    else if (c < 9000 && stepNow < N_STEP - 1) setStep(stepNow + 1);
+    else break;
+  }
+}
+
+// ── Baca rata-rata n sampel, sudah dinormalkan ke 0..1 ──────────────────────
+// Normalisasi membagi dengan (cycles × gainX) sehingga nilai tidak bergantung
+// pada tingkat exposure yang sedang aktif.
+static void bacaRate(float &r, float &g, float &b, int n) {
+  autoExposure();
+  float sr = 0, sg = 0, sb = 0;
+  uint16_t R, G, B, C;
+  for (int i = 0; i < n; i++) {
+    bacaMentah(R, G, B, C);
+    sr += R; sg += G; sb += B;
+    cTerakhir = C;
+  }
+  const float expo = steps[stepNow].cycles * steps[stepNow].gainX;
+  r = sr / n / expo;
+  g = sg / n / expo;
+  b = sb / n / expo;
+}
+
+// ── Kalibrasi putih (disimpan di NVS, namespace "kal2") ─────────────────────
+// Tanpa ini, R/G/B mentah tidak sebanding dan klasifikasi warna akan miring.
+// Dijalankan dengan kertas putih menempel di sensor, lampu penerangan menyala.
+static void kalibrasi() {
+  Serial.println("[kal] hadapkan ke kertas putih — 5 detik…");
+  delay(5000);
+  bacaRate(wR, wG, wB, 10);
+  pref.begin("kal2", false);
+  pref.putFloat("wR", wR);
+  pref.putFloat("wG", wG);
+  pref.putFloat("wB", wB);
+  pref.putBool("ada", true);
+  pref.end();
+  Serial.printf("[kal] selesai: wR=%.4f wG=%.4f wB=%.4f\n", wR, wG, wB);
+}
+
+static bool muatKalibrasi() {
+  pref.begin("kal2", true);
+  const bool ada = pref.getBool("ada", false);
+  if (ada) {
+    wR = pref.getFloat("wR");
+    wG = pref.getFloat("wG");
+    wB = pref.getFloat("wB");
+  }
+  pref.end();
+  return ada;
+}
+
+// ── Konversi ke byte dengan gamma 1/2.2 ─────────────────────────────────────
+// Klasifikasi memakai nilai LINEAR (bukan byte ini). Byte hanya untuk
+// ditampilkan/dikirim ke dashboard, supaya cocok dengan persepsi mata.
+static int keByte(float rn) {
+  float x = constrain(rn, 0.0f, 1.0f);
+  x = powf(x, 1.0f / 2.2f);
+  return (int)(x * 255.0f + 0.5f);
+}
+
+// ── Klasifikasi 11 kelas dari HSV ───────────────────────────────────────────
+// PENTING: masukan harus nilai linear yang SUDAH dibagi referensi putih
+// (r/wR, g/wG, b/wB). Memakai byte RGB yang sudah kena gamma akan menggeser
+// hue dan membuat batas warna meleset — khususnya di sekitar biru/ungu.
+//
+// Server hanya memilah 3 kelas (Merah/Kuning/Biru), tapi 11 kelas dipertahankan
+// supaya laporan bisa menunjukkan daya beda sensor yang sebenarnya.
+static const char *namaWarna(float r, float g, float b, float &h, float &s, float &v) {
+  const float mx = max(r, max(g, b)), mn = min(r, min(g, b));
+  const float d = mx - mn;
+  v = mx;
+  s = (mx <= 0) ? 0 : d / mx;
+  h = 0;
+  if (d > 0) {
+    if (mx == r) h = 60 * fmodf(((g - b) / d), 6);
+    else if (mx == g) h = 60 * (((b - r) / d) + 2);
+    else h = 60 * (((r - g) / d) + 4);
+    if (h < 0) h += 360;
+  }
+  if (v < V_HITAM) return "HITAM";
+  if (s < S_ABU && v > V_PUTIH) return "PUTIH";
+  if (s < S_ABU) return "ABU-ABU";
+  if (h < H_MERAH_KE_ORANYE || h >= H_PINK_KE_MERAH) return "MERAH";
+  if (h < H_ORANYE_KE_KUNING) return "ORANYE";
+  if (h < H_KUNING_KE_HIJAU) return "KUNING";
+  if (h < H_HIJAU_KE_CYAN) return "HIJAU";
+  if (h < H_CYAN_KE_BIRU) return "CYAN";
+  if (h < H_BIRU_KE_UNGU) return "BIRU";
+  if (h < H_UNGU_KE_PINK) return "UNGU";
+  return "PINK";
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  CONTOH PEMAKAIAN (jangan disalin mentah — sesuaikan dengan ESP2)
+// ═══════════════════════════════════════════════════════════════════════════
+/*
+void setupSensorWarna() {
+  Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  if (!tcs.begin(TCS34725_ADDRESS, &Wire)) {
+    Serial.println("[tcs] sensor tidak terdeteksi — cek SDA/SCL");
+  }
+  setStep(1);
+  if (!muatKalibrasi()) kalibrasi();
+}
+
+void bacaWarnaSekali() {
+  float r, g, b;
+  bacaRate(r, g, b, 1);
+  const int R = keByte(r / wR);
+  const int G = keByte(g / wG);
+  const int B = keByte(b / wB);
+  float h, s, v;
+  const char *kelas = namaWarna(r / wR, g / wG, b / wB, h, s, v);
+  Serial.printf("%s rgb(%d,%d,%d) h=%.1f s=%.2f v=%.2f exposure=%d\n",
+                kelas, R, G, B, h, s, v, stepNow);
+  // Kirim ke topik telemetri ESP2 dengan field yang sama:
+  //   r, g, b, color_raw, exposure
+}
+*/
