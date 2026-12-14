@@ -6,7 +6,7 @@ import { Chart } from '../components/Chart';
 import { CommandTable } from '../components/CommandTable';
 import { PageHeading, Panel } from '../components/ui';
 
-const servoNames = ['Base', 'Shoulder', 'Elbow', 'Wrist rotation', 'Wrist tilt', 'Gripper'];
+const servoNames = ['Gripper', 'Wrist rotation', 'Wrist tilt', 'Elbow', 'Shoulder', 'Base'];
 
 export function DiagnosticsPage({ data, user, send, busy }: PageProps) {
   const [channel, setChannel] = useState(0);
@@ -32,8 +32,8 @@ export function DiagnosticsPage({ data, user, send, busy }: PageProps) {
             Servo channel
             <select value={channel} onChange={(e) => setChannel(Number(e.target.value))}>
               {servoNames.map((s, i) => (
-                <option key={s} value={i * 2}>
-                  CH {i * 2} — {s}
+                <option key={s} value={i}>
+                  CH {i} — {s}
                 </option>
               ))}
             </select>
@@ -42,8 +42,8 @@ export function DiagnosticsPage({ data, user, send, busy }: PageProps) {
           <div className="diagnostic-readout">
             <Cpu size={32} aria-hidden="true" />
             <div>
-              <strong>{servoNames[channel / 2]}</strong>
-              <p>Last commanded angle: {data.state.angles[channel / 2] ?? '—'}°</p>
+              <strong>{servoNames[channel]}</strong>
+              <p>Last commanded angle: {data.state.angles[channel] ?? '—'}°</p>
             </div>
           </div>
 

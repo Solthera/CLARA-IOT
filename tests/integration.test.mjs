@@ -289,7 +289,7 @@ test('status basi tidak membuat perangkat online dan tidak mengunci ganti source
 test('validasi domain menolak nilai tidak valid dan CSV mencegah formula injection', { skip }, () => {
   assert.ok(validateMeasurement({ device_id: 'x', sensor_id: 'presence', value: .5, unit: 'bool', timestamp: new Date().toISOString() }).length);
   assert.ok(validateMeasurement({ device_id: 'x', sensor_id: 'power', value: 1, unit: 'W', timestamp: '2026-11-22 12:00:00' }).length);
-  assert.ok(validateCommand('servo', { channel: 1, angle: 90 }, { mode: 'manual', running: false }));
+  assert.ok(validateCommand('servo', { channel: 7, angle: 90 }, { mode: 'manual', running: false }));
   assert.equal(csvCell('=SUM(1,2)'), '"\'=SUM(1,2)"');
   assert.equal(csvCell('text"quote'), '"text""quote"');
 });

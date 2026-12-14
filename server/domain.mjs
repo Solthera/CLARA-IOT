@@ -16,7 +16,18 @@ export const METRICS = {
   count_g: { label: 'Lane count (G)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
   count_b: { label: 'Lane count (B)', unit: 'count', min: 0, max: 1e9, sensor: 'IR' },
 };
-export const SERVO_NAMES = ['Dasar', 'Bahu', 'Siku', 'Rotasi pergelangan', 'Tekuk pergelangan', 'Capit'];
+export const SERVO_NAMES = ['Capit', 'Rotasi pergelangan', 'Tekuk pergelangan', 'Siku', 'Bahu', 'Dasar'];
+export const SERVO_CHANNELS = [0, 1, 2, 3, 4, 5];
+export const SERVO_LIMITS = {
+  0: [0, 90],   // CH 0 : Claw (0-90°)
+  1: [0, 180],  // CH 1 : Rotate
+  2: [0, 180],  // CH 2 : Wrist
+  3: [0, 180],  // CH 3 : Elbow
+  4: [0, 180],  // CH 4 : Shoulder
+  5: [0, 180],  // CH 5 : Base
+};
+export const HOME_ANGLES = [0, 90, 90, 90, 90, 90];
+export const JOG_JOINTS = ['claw', 'rotate', 'wrist', 'elbow', 'shoulder', 'base'];
 export const PERIODS = [1, 3, 7, 14, 30];
 export const PHASES = ['Siap', 'Deteksi objek', 'Baca warna', 'Mencengkeram', 'Mengangkat', 'Memilah', 'Melepas', 'Kembali'];
 export const BOX_COLORS = ['Merah', 'Kuning', 'Biru', 'Hijau', 'Hitam', 'Tidak dikenal'];
@@ -35,16 +46,32 @@ export function validateMeasurement(row) {
   return errors;
 }
 export function validateCommand(type, payload = {}, state = {}) {
-  if (!['start', 'stop', 'mode', 'servo', 'diagnostic'].includes(type)) return 'Unknown command type';
+  if (!['start', 'stop', 'mode', 'servo', 'diagnostic', 'home'].includes(type)) return 'Unknown command type';
   if (type === 'start' && state.mode !== 'auto') return 'Activate Autonomous mode first';
   if (type === 'start' && state.running) return 'Sorting is already running';
+  if (type === 'home' && (state.running || state.mode !== 'manual')) return 'Stop sorting and activate Manual mode first';
   if (['servo', 'diagnostic'].includes(type)) {
     if (state.running || state.mode !== 'manual') return 'Stop sorting and activate Manual mode first';
-    if (!Number.isInteger(payload.channel) || ![0, 2, 4, 6, 8, 10].includes(payload.channel)) return 'Invalid servo channel';
-    if (type === 'servo' && (!Number.isFinite(payload.angle) || payload.angle < 0 || payload.angle > 180)) return 'Angle must be between 0 and 180 degrees';
+    if (!Number.isInteger(payload.channel) || !SERVO_CHANNELS.includes(payload.channel)) return 'Invalid servo channel (expected 0–5)';
+    if (type === 'servo') {
+      const [min, max] = SERVO_LIMITS[payload.channel];
+      if (!Number.isFinite(payload.angle) || payload.angle < min || payload.angle > max)
+        return `Angle for CH ${payload.channel} must be between ${min} and ${max} degrees`;
+    }
   }
   if (type === 'mode' && !['manual', 'auto', 'gamepad'].includes(payload.mode)) return 'Invalid control mode';
   if (type === 'mode' && state.running) return 'Stop the robot before switching modes';
+  return null;
+}
+export function validateJog(body = {}, state = {}) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { status: 400, error: 'Invalid jog payload' };
+  const { joint, dir } = body;
+  if (![...JOG_JOINTS, 'all'].includes(joint)) return { status: 400, error: 'Unknown joint name' };
+  if (![-1, 0, 1].includes(dir)) return { status: 400, error: 'dir must be -1, 0, or 1' };
+  if (joint === 'all' && dir !== 0) return { status: 400, error: 'all joint only supports dir 0 (stop)' };
+  if (dir !== 0 && (state.running || state.mode !== 'manual')) {
+    return { status: 409, error: 'Activate Manual mode first. Web keyboard jog is locked while PS4 or Autonomous mode is active.' };
+  }
   return null;
 }
 // ── RFID ────────────────────────────────────────────────────────────────────

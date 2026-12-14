@@ -24,6 +24,7 @@ topic write clara/esp2/event
 topic write clara/esp2/station
 topic write clara/esp2/ack
 topic read  clara/esp2/cmd
+topic read  clara/esp2/jog
 
 # Backend (collector + API) di server rumah.
 # Baca seluruh data dari ESP2; tulis perintah dan health miliknya sendiri.
@@ -34,6 +35,7 @@ topic read  clara/esp2/event
 topic read  clara/esp2/station
 topic read  clara/esp2/ack
 topic write clara/esp2/cmd
+topic write clara/esp2/jog
 topic read  clara/backend/health
 topic write clara/backend/health
 

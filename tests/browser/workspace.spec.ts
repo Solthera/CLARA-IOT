@@ -31,7 +31,7 @@ test('admin: manual control, autonomous sorting, reports and mobile navigation',
   await expect(page.getByLabel('Base angle', { exact: true })).toBeEnabled({ timeout: 10000 });
   await page.getByLabel('Base angle', { exact: true }).fill('65');
   await page.getByRole('button', { name: 'Send Base angle', exact: true }).click();
-  await expect(page.locator('.joint-control').first().locator('.joint-send strong')).toHaveText('65°', { timeout: 10000 });
+  await expect(page.locator('.joint-control').last().locator('.joint-send strong')).toHaveText('65°', { timeout: 10000 });
   await page.screenshot({ path: 'test-results/clara-manual-dark.png', fullPage: true });
 
   await page.getByRole('tab', { name: 'PS4 controller' }).click();

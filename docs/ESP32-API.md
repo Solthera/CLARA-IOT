@@ -131,6 +131,7 @@ yang dipertahankan adalah **isi dan aturannya**.
 | `POST /api/device/telemetry` field `state` | `clara/esp2/status` (QoS 1, **retain**) | state machine + run + fw; LWT `offline` |
 | field `links.*` (sensorStation/espNow/ps4) | `clara/esp2/station` (retain) | boolean dihapus → objek status sebenarnya |
 | `GET /api/device/commands` (polling) | `clara/esp2/cmd` (QoS 1) | push, bukan poll; wajib ACK |
+| `POST /api/control/jog` (keyboard hold-to-move) | `clara/esp2/jog` (QoS 0, tanpa retain) | jalur cepat `{j, d, t}`, watchdog 500 ms di ESP2 |
 | `POST /api/device/commands/:id/ack` | `clara/esp2/ack` `{rid, ok, msg}` | `id` → `rid` (UUID), timeout 30 s tetap |
 | dedupe berdasarkan `id` perintah | dedupe berdasarkan `rid` | perilaku sama: jangan ulang gerakan |
 | `POST /api/device/cycles` (tanpa ID) | `clara/esp2/event` → `sorting_events` | **sekarang punya `event_id` UNIQUE** |

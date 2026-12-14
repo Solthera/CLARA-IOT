@@ -8,11 +8,12 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPool, APP_URL, one, query, scalar, tx, ts } from './db/pool.mjs';
-import { METRICS, PERIODS, PHASES, BOX_COLORS, ACCEPTED_COLORS, validateMeasurement, validateCommand, csvCell, normUid, prettyUid } from './domain.mjs';
+import { METRICS, PERIODS, PHASES, BOX_COLORS, ACCEPTED_COLORS, HOME_ANGLES, JOG_JOINTS, SERVO_LIMITS, validateMeasurement, validateCommand, validateJog, csvCell, normUid, prettyUid } from './domain.mjs';
 import { createMqttClient } from './mqtt/client.mjs';
 import { createRfidCollector, TOPICS as MQTT_TOPICS } from './mqtt/rfid.mjs';
 import { createStationCollector } from './mqtt/station.mjs';
 import { createCommandBridge, TOPICS as COMMAND_TOPICS } from './mqtt/commands.mjs';
+import { createEsp2TelemetryCollector, ESP2_TELEMETRY_TOPICS } from './mqtt/esp2-telemetry.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = process.env.DATA_DIR || path.join(root, 'data');
@@ -34,20 +35,23 @@ let mqtt = null;
 // perangkat. Dispatcher di bawah memakai opsional `?.` supaya pesan yang tiba
 // sebelum bridge siap tidak melempar.
 let commandBridge = null;
+let esp2TelemetryCollector = null;
 const rfidCollector = createRfidCollector({ pool, mqtt: { publish: (t, b) => mqtt?.publish(t, b) } });
 const stationCollector = createStationCollector({ pool, mqtt: { publish: (t, b) => mqtt?.publish(t, b) } });
 
 // Satu handler untuk semua topik. PENTING: dispatch berdasarkan TOPIK, bukan
 // dengan `collectorA.onMessage(t) ?? collectorB.onMessage(t)`.
-// Kedua onMessage bersifat async, jadi hasilnya selalu Promise — dan
-// `Promise ?? x` tidak pernah memilih x. Collector kedua tidak akan pernah
-// dipanggil. Ini pernah terjadi dan membuat telemetri hilang tanpa error.
 const stationTopics = new Set(stationCollector.topics);
 const rfidTopics = new Set(rfidCollector.topics);
 const commandTopics = new Set([COMMAND_TOPICS.ack, COMMAND_TOPICS.status]);
+const esp2TelemetryTopics = new Set([ESP2_TELEMETRY_TOPICS.telemetry]);
 const onMqttMessage = (topic, body) => {
   if (rfidTopics.has(topic)) return rfidCollector.onMessage(topic, body);
   if (stationTopics.has(topic)) return stationCollector.onMessage(topic, body);
+  // Kedua onMessage bersifat async, jadi hasilnya selalu Promise — dan
+  // `Promise ?? x` tidak pernah memilih x. Collector kedua tidak akan pernah
+  // dipanggil. Ini pernah terjadi dan membuat telemetri hilang tanpa error.
+  if (esp2TelemetryTopics.has(topic)) return esp2TelemetryCollector?.onMessage(topic, body) ?? null;
   if (commandTopics.has(topic)) return commandBridge?.onMessage(topic, body) ?? null;
   console.warn(`[mqtt] tidak ada collector untuk topik ${topic}`);
   return null;
@@ -55,7 +59,7 @@ const onMqttMessage = (topic, body) => {
 
 if (process.env.MQTT_PASSWORD) {
   mqtt = createMqttClient({
-    onConnect: () => mqtt.subscribe([...rfidTopics, ...stationTopics, ...commandTopics]),
+    onConnect: () => mqtt.subscribe([...rfidTopics, ...stationTopics, ...esp2TelemetryTopics, ...commandTopics]),
     onMessage: onMqttMessage,
   });
 } else {
@@ -149,7 +153,7 @@ let energy = Number(await scalar(pool,
 let offlineReported = false;
 
 const states = {
-  simulator: { mode: 'auto', running: false, phase: 'Siap', category: null, angles: [90, 90, 90, 90, 90, 90], lastSeen: null, cycleStart: 0, step: 0 },
+  simulator: { mode: 'auto', running: false, phase: 'Siap', category: null, angles: [...HOME_ANGLES], lastSeen: null, cycleStart: 0, step: 0 },
   device: { mode: 'manual', running: false, phase: 'Belum terhubung', category: null, angles: [null, null, null, null, null, null], lastSeen: null },
 };
 const deviceLinks = { sensorStation: null, espNow: null, ps4: null, gamepadSupported: false, updatedAt: null };
@@ -172,7 +176,9 @@ commandBridge = createCommandBridge({
   mqtt: { publish: (t, b, o) => mqtt?.publish(t, b, o) === true },
   states,
   log,
+  deviceLinks,
 });
+esp2TelemetryCollector = createEsp2TelemetryCollector({ pool, states });
 
 // ── Middleware ──────────────────────────────────────────────────────────────
 function cookieToken(req) {
@@ -671,6 +677,29 @@ app.post('/api/commands', user, admin, wrap(async (req, res) => {
   res.status(202).json({ id: row.id, status: 'pending' });
 }));
 
+// ── Jog (kontrol keyboard, hold-to-move) ────────────────────────────────────
+// Jalur cepat: tanpa PostgreSQL, tanpa ACK. Keselamatan dijaga watchdog 500 ms
+// di ESP2 — kalau keepalive berhenti, gerakan berhenti sendiri.
+app.post('/api/control/jog', user, admin, wrap(async (req, res) => {
+  const current = states[source];
+  const invalid = validateJog(req.body, current);
+  if (invalid) return res.status(invalid.status).json({ error: invalid.error });
+  const { joint, dir } = req.body;
+  if (source === 'device') {
+    if (!deviceOnline()) return res.status(409).json({ error: 'ESP32 offline. Command not sent.' });
+    if (!commandBridge.publishJog({ joint, dir }))
+      return res.status(503).json({ error: 'MQTT broker unavailable. Command not sent.' });
+    return res.json({ ok: true });
+  }
+  const step = 5 * dir;
+  const targets = joint === 'all' ? [] : [JOG_JOINTS.indexOf(joint)];
+  for (const ch of targets) {
+    const [lo, hi] = SERVO_LIMITS[ch];
+    current.angles[ch] = Math.min(hi, Math.max(lo, current.angles[ch] + step));
+  }
+  res.json({ ok: true });
+}));
+
 // ── Reset hitungan lajur IR ─────────────────────────────────────────────────
 // Ini satu-satunya aksi yang MENGHAPUS angka di perangkat, jadi sengaja:
 //   - hanya untuk sumber 'device' (simulator tidak punya penghitung fisik)
@@ -943,7 +972,8 @@ async function tick() {
         s.running = false; s.step = 0; s.phase = 'Siap';
       }
       if (command.type === 'mode') s.mode = p.mode;
-      if (command.type === 'servo') s.angles[p.channel / 2] = p.angle;
+      if (command.type === 'servo') s.angles[p.channel] = p.angle;
+      if (command.type === 'home') s.angles = [...HOME_ANGLES];
       const message = command.type === 'diagnostic'
         ? `Channel ${p.channel} test simulated; not a physical servo inspection`
         : 'Executed by simulator';
@@ -976,7 +1006,7 @@ async function tick() {
           `${s.category} · ${duration.toFixed(1)} sec`);
       }
       const target = !ACCEPTED_COLORS.includes(s.category) ? 170 : s.category === 'Merah' ? 35 : s.category === 'Kuning' ? 90 : 145;
-      if (s.running) s.angles = [[90,90,90,90,90,30],[90,80,105,90,90,30],[90,80,105,90,90,30],[90,65,120,90,105,70],[90,85,95,90,85,70],[target,85,95,90,85,70],[target,70,110,90,100,30],[90,90,90,90,90,30]][s.step];
+      if (s.running) s.angles = [[90,90,90,90,90,30],[90,80,105,90,90,30],[90,80,105,90,90,30],[90,65,120,90,105,70],[90,85,95,90,85,70],[target,85,95,90,85,70],[target,70,110,90,100,30],[90,90,90,90,90,30]][s.step].reverse(); // urutan lama Dasar..Capit -> CH0 Capit..CH5 Dasar
     }
 
     const voltage = 5.04 + (Math.random() - .5) * .06 - (s.running ? .08 : 0);

@@ -25,6 +25,7 @@ import { BOX_COLORS } from '../domain.mjs';
 
 export const TOPICS = {
   cmd: 'clara/esp2/cmd',
+  jog: 'clara/esp2/jog',
   ack: 'clara/esp2/ack',
   status: 'clara/esp2/status',
 };
@@ -49,6 +50,18 @@ export function validateStatus(body) {
     && (!Array.isArray(body.angles) || body.angles.length !== 6
       || body.angles.some(v => v !== null && (!Number.isFinite(v) || v < 0 || v > 180))))
     errors.push('angles harus berisi enam sudut 0-180 atau null');
+  if (body.links !== undefined) {
+    if (!body.links || typeof body.links !== 'object' || Array.isArray(body.links)) {
+      errors.push('links harus object');
+    } else {
+      for (const k of ['sensorStation', 'espNow', 'ps4']) {
+        if (body.links[k] !== undefined && body.links[k] !== null && typeof body.links[k] !== 'boolean')
+          errors.push(`links.${k} harus boolean atau null`);
+      }
+      if (body.links.gamepadSupported !== undefined && typeof body.links.gamepadSupported !== 'boolean')
+        errors.push('links.gamepadSupported harus boolean');
+    }
+  }
   if (body.ts !== undefined && parseTs(body.ts) === null)
     errors.push('ts harus epoch milidetik atau ISO 8601');
   return errors;
@@ -72,7 +85,7 @@ function parsePayload(value) {
   try { return JSON.parse(value || '{}'); } catch { return {}; }
 }
 
-export function createCommandBridge({ pool, mqtt, states, log = () => {}, now = () => new Date() }) {
+export function createCommandBridge({ pool, mqtt, states, deviceLinks = null, log = () => {}, now = () => new Date() }) {
   /**
    * Kirim satu baris `commands` ke perangkat.
    * Mengembalikan { transport, published } supaya pemanggil bisa jujur
@@ -88,7 +101,7 @@ export function createCommandBridge({ pool, mqtt, states, log = () => {}, now = 
 
     let sent = false;
     try {
-      sent = mqtt.publish(TOPICS.cmd, body, { retain: false }) === true;
+      sent = mqtt.publish(TOPICS.cmd, body, { qos: 1, retain: false }) === true;
     } catch (err) {
       console.error('[cmd] publish gagal:', err.message);
       sent = false;
@@ -109,6 +122,23 @@ export function createCommandBridge({ pool, mqtt, states, log = () => {}, now = 
               message = 'MQTT tidak terhubung; menunggu diambil jalur HTTP'
         WHERE id = $1 AND status = 'pending'`, [row.id]);
     return { transport: 'http', published: false };
+  }
+
+  /**
+   * Jalur cepat keyboard Hold-to-Move: QoS 0 tanpa tulis ke PostgreSQL.
+   * Payload pendek (~24 byte) supaya hemat RAM ESP2 dan minim latensi.
+   */
+  function publishJog({ joint, dir }) {
+    try {
+      return mqtt.publish(
+        TOPICS.jog,
+        { j: joint, d: dir, t: now().getTime() },
+        { qos: 0, retain: false },
+      ) === true;
+    } catch (err) {
+      console.error('[jog] publish gagal:', err.message);
+      return false;
+    }
   }
 
   /** ACK dari perangkat: satu-satunya cara perintah menjadi completed/failed. */
@@ -163,6 +193,15 @@ export function createCommandBridge({ pool, mqtt, states, log = () => {}, now = 
     for (const key of ['mode', 'running', 'phase', 'category', 'angles'])
       if (body[key] !== undefined) s[key] = body[key];
 
+    if (body.links && deviceLinks) {
+      for (const k of ['sensorStation', 'espNow', 'ps4']) {
+        if (body.links[k] !== undefined) deviceLinks[k] = body.links[k];
+      }
+      if (body.links.gamepadSupported !== undefined)
+        deviceLinks.gamepadSupported = body.links.gamepadSupported;
+      deviceLinks.updatedAt = now().toISOString();
+    }
+
     if (body.ts !== undefined) {
       const ms = parseTs(body.ts);
       // Jam perangkat yang melompat ke masa depan akan membuat perangkat
@@ -180,7 +219,7 @@ export function createCommandBridge({ pool, mqtt, states, log = () => {}, now = 
   }
 
   return {
-    dispatch, handleAck, handleStatus, onMessage,
+    dispatch, publishJog, handleAck, handleStatus, onMessage,
     topics: [TOPICS.ack, TOPICS.status],
   };
 }

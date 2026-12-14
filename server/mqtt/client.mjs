@@ -88,10 +88,10 @@ export function createMqttClient({
   return {
     client,
     state,
-    /** Publish dengan QoS 1. Mengembalikan true kalau benar-benar terkirim. */
-    publish(topic, body, { retain = false } = {}) {
+    /** Publish dengan QoS (default 1; 0 untuk jog cepat). Mengembalikan true kalau terkirim. */
+    publish(topic, body, { qos = 1, retain = false } = {}) {
       if (!state.connected) return false;
-      client.publish(topic, JSON.stringify(body), { qos: 1, retain });
+      client.publish(topic, JSON.stringify(body), { qos, retain });
       return true;
     },
     subscribe(topics) {

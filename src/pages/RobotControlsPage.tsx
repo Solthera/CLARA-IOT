@@ -21,9 +21,12 @@ import { colorName, phaseName } from '../lib/words';
 import { CommandLifecycle, StageBadge, stageOf } from '../components/CommandLifecycle';
 import { Disclosure } from '../components/Disclosure';
 import { PageHeading } from '../components/ui';
+import { KeyboardControl } from '../components/KeyboardControl';
 
 type Mode = Dashboard['state']['mode'];
-const joints = ['Base', 'Shoulder', 'Elbow', 'Wrist rotation', 'Wrist tilt', 'Gripper'];
+// Urutan = kanal PCA9685 di esp2.ino: CH0 Capit .. CH5 Dasar.
+const joints = ['Gripper', 'Wrist rotation', 'Wrist tilt', 'Elbow', 'Shoulder', 'Base'];
+const jointMax = [90, 180, 180, 180, 180, 180];
 const modes: { id: Mode; name: string; icon: typeof Hand }[] = [
   { id: 'manual', name: 'Manual', icon: SlidersHorizontal },
   { id: 'gamepad', name: 'PS4 controller', icon: Gamepad2 },
@@ -229,7 +232,7 @@ export function RobotControlsPage(props: PageProps) {
   );
 }
 
-function Manual({ data, send, disabled }: PageProps & { disabled: boolean }) {
+function Manual({ data, user, send, disabled }: PageProps & { disabled: boolean }) {
   const [angles, setAngles] = useState(() => data.state.angles.map((a) => a ?? 90));
 
   return (
@@ -237,7 +240,7 @@ function Manual({ data, send, disabled }: PageProps & { disabled: boolean }) {
       <div className="panel-head">
         <div>
           <h2>Joint control</h2>
-          <p>Commanded servo targets per PCA9685 channel (0–180°).</p>
+          <p>Commanded servo targets per PCA9685 channel (0–180°; gripper 0–90°).</p>
         </div>
         <button
           type="button"
@@ -254,21 +257,21 @@ function Manual({ data, send, disabled }: PageProps & { disabled: boolean }) {
           <div className="joint-control" key={name}>
             <div className="joint-title">
               <h3>{name}</h3>
-              <code>CH {i * 2}</code>
+              <code>CH {i}</code>
             </div>
             <div className="joint-value">
               <input
                 aria-label={`${name} angle`}
                 type="number"
                 min={0}
-                max={180}
+                max={jointMax[i]}
                 step={1}
                 value={angles[i]}
                 disabled={disabled}
                 onChange={(e) =>
                   setAngles((a) =>
                     a.map((v, j) =>
-                      j === i ? Math.max(0, Math.min(180, Number(e.target.value))) : v,
+                      j === i ? Math.max(0, Math.min(jointMax[i], Number(e.target.value))) : v,
                     ),
                   )
                 }
@@ -278,7 +281,7 @@ function Manual({ data, send, disabled }: PageProps & { disabled: boolean }) {
             <input
               type="range"
               min={0}
-              max={180}
+              max={jointMax[i]}
               step={1}
               aria-label={`${name} slider`}
               value={angles[i]}
@@ -301,7 +304,7 @@ function Manual({ data, send, disabled }: PageProps & { disabled: boolean }) {
                 type="button"
                 className="button"
                 disabled={disabled}
-                onClick={() => send('servo', { channel: i * 2, angle: angles[i] })}
+                onClick={() => send('servo', { channel: i, angle: angles[i] })}
                 aria-label={`Send ${name} angle`}
               >
                 Send
@@ -311,6 +314,8 @@ function Manual({ data, send, disabled }: PageProps & { disabled: boolean }) {
           </div>
         ))}
       </div>
+
+      <KeyboardControl data={data} user={user} send={send} />
 
       <details className="technical-note">
         <summary>Joint limits</summary>
@@ -492,6 +497,10 @@ function Controller({ data }: { data: Dashboard }) {
             <p>The existing PS4 firmware is needed to assign sticks and buttons to joints.</p>
           </div>
         </div>
+        <p className="controller-note">
+          The PS4 controller and web control are mutually exclusive on ESP2: activating Manual
+          mode switches the PS4 Bluetooth link off, and activating PS4 mode disables web control.
+        </p>
         <p className="controller-note">
           Controller connection to the robot is reported by firmware, separately from this browser
           preview.
