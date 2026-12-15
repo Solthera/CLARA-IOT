@@ -1,8 +1,10 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <time.h>
+#include <sys/time.h>
 #include <PS4Controller.h>
 #include <Adafruit_PWMServoDriver.h>
 #include <Adafruit_TCS34725.h>
@@ -283,17 +285,19 @@ static const char *modeStr() {
 
 static void publishStatus() {
   uint64_t ts = epochMs();
-  char buf[320];
+  char tsPart[32] = "";
+  if (ts > 0) snprintf(tsPart, sizeof(tsPart), ",\"ts\":%llu", (unsigned long long)ts);
+  char buf[340];
   snprintf(buf, sizeof(buf),
     "{\"online\":true,\"mode\":\"%s\",\"running\":%s,\"phase\":\"%s\","
     "\"angles\":[%d,%d,%d,%d,%d,%d],"
-    "\"links\":{\"ps4\":%s,\"gamepadSupported\":true},\"ts\":%llu}",
+    "\"links\":{\"ps4\":%s,\"gamepadSupported\":true}%s}",
     modeStr(),
     robotRunning ? "true" : "false",
     currentPhase.c_str(),
     pos[0], pos[1], pos[2], pos[3], pos[4], pos[5],
     (bluetoothReady && PS4.isConnected()) ? "true" : "false",
-    (unsigned long long)ts
+    tsPart
   );
   mqttPublish(TOPIC_STATUS, buf, 1, true);
 }
@@ -454,6 +458,38 @@ static void processPendingCmd() {
   }
 }
 
+static bool syncTimeFromHttpDate() {
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(5);
+  if (!client.connect("mqtt.farelfirdaus.site", 443)) return false;
+  client.print("HEAD / HTTP/1.1\r\nHost: mqtt.farelfirdaus.site\r\nConnection: close\r\n\r\n");
+  unsigned long start = millis();
+  while (client.connected() && millis() - start < 4000) {
+    if (!client.available()) { delay(20); continue; }
+    String line = client.readStringUntil('\n');
+    if (line.startsWith("date:") || line.startsWith("Date:")) {
+      // Format: Date: Tue, 15 Dec 2026 04:30:56 GMT
+      struct tm tm = {};
+      const char *s = line.c_str() + 5;
+      while (*s == ' ') s++;
+      if (strptime(s, "%a, %d %b %Y %H:%M:%S", &tm)) {
+        // Konversi struct tm (UTC) ke epoch tanpa bergantung TZ
+        setenv("TZ", "UTC0", 1);
+        tzset();
+        time_t t = mktime(&tm);
+        struct timeval tv = { .tv_sec = t, .tv_usec = 0 };
+        settimeofday(&tv, nullptr);
+        client.stop();
+        return t >= 1700000000;
+      }
+    }
+    if (line == "\r" || line.length() == 0) break;
+  }
+  client.stop();
+  return false;
+}
+
 // ================= Setup =================
 void setup() {
   Serial.begin(115200);
@@ -490,6 +526,7 @@ void setup() {
     t0 = millis();
     while (time(nullptr) < 1700000000 && millis() - t0 < 8000) delay(200);
     timeSynced = time(nullptr) >= 1700000000;
+    if (!timeSynced) timeSynced = syncTimeFromHttpDate();
     Serial.printf("[ntp] %s\n", timeSynced ? "OK" : "GAGAL");
   }
 
@@ -504,6 +541,7 @@ void setup() {
   cfg.session.last_will.msg = "{\"online\":false}";
   cfg.session.last_will.qos = 1;
   cfg.session.last_will.retain = 1;
+  cfg.network.reconnect_timeout_ms = 5000;
   cfg.buffer.size = 2048;
   cfg.buffer.out_size = 2048;
 
@@ -519,6 +557,17 @@ void loop() {
   processPendingCmd();
 
   const unsigned long nowMs = millis();
+
+  // Retry sinkron waktu tiap 15 detik jika NTP/HTTP Date gagal saat boot
+  static unsigned long lastTimeRetryMs = 0;
+  if (!timeSynced && WiFi.status() == WL_CONNECTED && nowMs - lastTimeRetryMs >= 15000) {
+    lastTimeRetryMs = nowMs;
+    if (time(nullptr) >= 1700000000 || syncTimeFromHttpDate()) {
+      timeSynced = true;
+      Serial.println("[ntp] OK (fallback HTTP)");
+      publishStatus();
+    }
+  }
 
   // Telemetri INA 1 Hz
   if (inaReady && nowMs - lastInaMs >= INA_INTERVAL_MS) {
@@ -564,6 +613,7 @@ void loop() {
       }
       (void)moved;
     }
+    delay(2);
     return;
   }
 
