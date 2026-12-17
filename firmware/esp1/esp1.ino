@@ -24,9 +24,11 @@
 #include <Wire.h>
 #include <SPI.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <Preferences.h>
 #include <LittleFS.h>
 #include <time.h>
+#include <sys/time.h>
 #include <MFRC522.h>
 #include "mqtt_client.h" // ESP-IDF MQTT: satu-satunya yang mendukung wss di Arduino
 #include "esp_crt_bundle.h" // root CA bawaan core, untuk verifikasi server wss
@@ -444,6 +446,36 @@ static void wifiSambung() {
   }
 }
 
+static bool syncTimeFromHttpDate() {
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(5);
+  if (!client.connect("mqtt.farelfirdaus.site", 443)) return false;
+  client.print("HEAD / HTTP/1.1\r\nHost: mqtt.farelfirdaus.site\r\nConnection: close\r\n\r\n");
+  const uint32_t start = millis();
+  while (client.connected() && millis() - start < 4000) {
+    if (!client.available()) { delay(20); continue; }
+    String line = client.readStringUntil('\n');
+    if (line.startsWith("date:") || line.startsWith("Date:")) {
+      struct tm tm = {};
+      const char *s = line.c_str() + 5;
+      while (*s == ' ') s++;
+      if (strptime(s, "%a, %d %b %Y %H:%M:%S", &tm)) {
+        setenv("TZ", "UTC0", 1);
+        tzset();
+        time_t t = mktime(&tm);
+        struct timeval tv = { .tv_sec = t, .tv_usec = 0 };
+        settimeofday(&tv, nullptr);
+        client.stop();
+        return t >= 1700000000;
+      }
+    }
+    if (line == "\r" || line.length() == 0) break;
+  }
+  client.stop();
+  return false;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(400);
@@ -458,6 +490,7 @@ void setup() {
   time_t now = time(nullptr);
   while (now < 1700000000 && millis() - t1 < 15000) { delay(300); now = time(nullptr); }
   timeSynced = now >= 1700000000;
+  if (!timeSynced) timeSynced = syncTimeFromHttpDate();
   Serial.printf("[ntp] %s\n", timeSynced ? "waktu tersinkron" : "GAGAL — data akan ditahan");
 
   // I2C dan tombol kalibrasi ikut dihapus: keduanya hanya dipakai TCS34725
@@ -520,6 +553,14 @@ void setup() {
 void loop() {
   // loop() sengaja kosong: semua pekerjaan ada di task masing-masing.
   // Membaca tombol di sini tetap aman karena tidak memblokir.
+  static uint32_t lastTimeRetry = 0;
+  if (!timeSynced && WiFi.status() == WL_CONNECTED && millis() - lastTimeRetry > 15000) {
+    lastTimeRetry = millis();
+    if (time(nullptr) >= 1700000000 || syncTimeFromHttpDate()) {
+      timeSynced = true;
+      Serial.println("[ntp] waktu tersinkron (fallback HTTP)");
+    }
+  }
   static uint32_t lastBeat = 0;
   if (millis() - lastBeat > 10000) {
     lastBeat = millis();
