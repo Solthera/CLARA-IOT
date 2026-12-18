@@ -16,9 +16,29 @@ const KEYS: Record<string, { joint: string; dir: 1 | -1; label: string }> = {
   l: { joint: 'wrist', dir: 1, label: 'Wrist +' },
   q: { joint: 'rotate', dir: -1, label: 'Rotate −' },
   e: { joint: 'rotate', dir: 1, label: 'Rotate +' },
-  o: { joint: 'claw', dir: -1, label: 'Claw close' },
-  p: { joint: 'claw', dir: 1, label: 'Claw open' },
+  o: { joint: 'claw', dir: -1, label: 'Close' },
+  p: { joint: 'claw', dir: 1, label: 'Open' },
 };
+
+const GROUPS = [
+  {
+    title: 'Left hand · Arm & Rotate',
+    rows: [
+      { name: 'Base', ch: 'CH 5', neg: 'a', negText: 'Left', pos: 'd', posText: 'Right' },
+      { name: 'Shoulder', ch: 'CH 4', neg: 's', negText: 'Down', pos: 'w', posText: 'Up' },
+      { name: 'Wrist rotate', ch: 'CH 1', neg: 'q', negText: 'CCW', pos: 'e', posText: 'CW' },
+    ],
+  },
+  {
+    title: 'Right hand · Elbow, Wrist & Gripper',
+    rows: [
+      { name: 'Elbow', ch: 'CH 3', neg: 'k', negText: 'Down', pos: 'i', posText: 'Up' },
+      { name: 'Wrist tilt', ch: 'CH 2', neg: 'j', negText: 'Down', pos: 'l', posText: 'Up' },
+      { name: 'Gripper', ch: 'CH 0', neg: 'o', negText: 'Close', pos: 'p', posText: 'Open' },
+    ],
+  },
+];
+
 const KEEPALIVE_MS = 200;
 
 type Props = {
@@ -95,48 +115,88 @@ export function KeyboardControl({ data, user, send }: Props) {
   }, [enabled]);
 
   return (
-    <section className="keyboard-control" aria-label="Keyboard control">
+    <section
+      className={`keyboard-control ${enabled ? 'is-enabled' : ''}`}
+      aria-label="Keyboard control"
+    >
       <div className="keyboard-head">
         <div>
           <h3>
             <Keyboard size={16} aria-hidden="true" /> Keyboard control
+            <span className={`badge ${enabled ? 'green' : 'neutral'}`}>
+              <span className="badge-dot" aria-hidden="true" />
+              {enabled ? 'Active' : 'Off'}
+            </span>
           </h3>
           <p>
             Hold a key to move, release to stop. Web control and the PS4 controller are mutually
             exclusive on ESP2.
           </p>
         </div>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            checked={on}
-            disabled={!ready}
-            onChange={(e) => setOn(e.target.checked)}
-          />
-          Enable
-        </label>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="Enable keyboard control"
+          className={`keyboard-toggle ${on ? 'is-on' : ''}`}
+          disabled={!ready}
+          onClick={() => setOn((v) => !v)}
+        >
+          <span className="keyboard-toggle-track" aria-hidden="true">
+            <span className="keyboard-toggle-thumb" />
+          </span>
+          <span>{on ? 'Enabled' : 'Enable'}</span>
+        </button>
       </div>
+
       {!ready && (
         <p className="keyboard-hint">
           Requires an administrator, an online robot, Manual mode active, and no running cycle.
         </p>
       )}
-      <div className="keycap-grid">
-        {Object.entries(KEYS).map(([k, v]) => (
-          <div className={`keycap ${down.includes(k) ? 'active' : ''}`} key={k}>
-            <kbd>{k.toUpperCase()}</kbd>
-            <span>{v.label}</span>
+
+      <div className="keyboard-groups">
+        {GROUPS.map((g) => (
+          <div className="keyboard-group" key={g.title}>
+            <div className="keyboard-group-title">{g.title}</div>
+            <div className="keyboard-rows">
+              {g.rows.map((r) => (
+                <div className="keyboard-row" key={r.name}>
+                  <div className="keyboard-joint">
+                    <strong>{r.name}</strong>
+                    <code>{r.ch}</code>
+                  </div>
+                  <div className="keyboard-pair">
+                    <span className={`keycap ${down.includes(r.neg) ? 'active' : ''}`}>
+                      <kbd>{r.neg.toUpperCase()}</kbd>
+                      <span>{r.negText}</span>
+                    </span>
+                    <span className={`keycap ${down.includes(r.pos) ? 'active' : ''}`}>
+                      <kbd>{r.pos.toUpperCase()}</kbd>
+                      <span>{r.posText}</span>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         ))}
-        <div className="keycap">
-          <kbd>H</kbd>
-          <span>Home</span>
-        </div>
-        <div className="keycap">
-          <kbd>Space</kbd>
-          <span>Stop</span>
+      </div>
+
+      <div className="keyboard-actions-bar">
+        <span className="keyboard-actions-label">Quick actions</span>
+        <div className="keyboard-pair">
+          <span className="keycap">
+            <kbd>H</kbd>
+            <span>Home</span>
+          </span>
+          <span className="keycap danger">
+            <kbd>Space</kbd>
+            <span>Emergency Stop</span>
+          </span>
         </div>
       </div>
+
       {error && <div className="alert error">{error}</div>}
     </section>
   );
