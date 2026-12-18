@@ -46,9 +46,10 @@ export function validateMeasurement(row) {
   return errors;
 }
 export function validateCommand(type, payload = {}, state = {}) {
-  if (!['start', 'stop', 'mode', 'servo', 'diagnostic', 'home'].includes(type)) return 'Unknown command type';
+  if (!['start', 'stop', 'mode', 'servo', 'diagnostic', 'home', 'color', 'calibrate'].includes(type)) return 'Unknown command type';
   if (type === 'start' && state.mode !== 'auto') return 'Activate Autonomous mode first';
   if (type === 'start' && state.running) return 'Sorting is already running';
+  if (['color', 'calibrate'].includes(type) && state.running) return 'Stop sorting before running color sensor commands';
   if (type === 'home' && (state.running || state.mode !== 'manual')) return 'Stop sorting and activate Manual mode first';
   if (['servo', 'diagnostic'].includes(type)) {
     if (state.running || state.mode !== 'manual') return 'Stop sorting and activate Manual mode first';

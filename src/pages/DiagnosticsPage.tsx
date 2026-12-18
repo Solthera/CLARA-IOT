@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Activity, CircleHelp, Cpu } from 'lucide-react';
+import { Activity, CircleHelp, Cpu, Palette } from 'lucide-react';
 import { number } from '../lib/api';
 import type { PageProps } from '../lib/types';
 import { Chart } from '../components/Chart';
@@ -67,6 +67,26 @@ export function DiagnosticsPage({ data, user, send, busy }: PageProps) {
             Use Manual mode first. Device tests follow the procedure defined in firmware; simulated
             tests only confirm command execution.
           </p>
+
+          <div className="form-actions" style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="button"
+              disabled={user.role !== 'admin' || busy || !data.online || data.state.running}
+              onClick={() => send('color')}
+            >
+              <Palette size={15} aria-hidden="true" />
+              Read color
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={user.role !== 'admin' || busy || !data.online || data.state.running}
+              onClick={() => send('calibrate')}
+            >
+              Calibrate white (5s)
+            </button>
+          </div>
         </Panel>
 
         <Panel title="Supply readings" subtitle="Latest values on the shared servo bus.">

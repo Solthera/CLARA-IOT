@@ -976,7 +976,11 @@ async function tick() {
       if (command.type === 'home') s.angles = [...HOME_ANGLES];
       const message = command.type === 'diagnostic'
         ? `Channel ${p.channel} test simulated; not a physical servo inspection`
-        : 'Executed by simulator';
+        : command.type === 'calibrate'
+          ? 'TCS34725 calibration simulated'
+          : command.type === 'color'
+            ? 'TCS34725 color read simulated'
+            : 'Executed by simulator';
       await query(pool, "UPDATE commands SET status = 'completed', updated_at = now(), message = $1 WHERE id = $2",
         [message, command.id]);
       log('simulator', 'success',

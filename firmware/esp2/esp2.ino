@@ -63,6 +63,8 @@ static unsigned long lastUpdate = 0;
 static unsigned long lastWaitMsg = 0;
 static unsigned long lastStatusMs = 0;
 static unsigned long lastInaMs = 0;
+static unsigned long lastTcsMs = 0;
+static bool tcsSettling = false;
 static float totalEnergyWh = 0.0f;
 static bool inaReady = false;
 static bool tcsReady = false;
@@ -582,6 +584,46 @@ void loop() {
           "{\"device_id\":\"%s\",\"ts\":%llu,\"v\":%.2f,\"i\":%.3f,\"p\":%.2f,\"e\":%.4f}",
           DEVICE_ID, (unsigned long long)ts, v, i, p, totalEnergyWh);
         mqttPublish(TOPIC_TELEMETRY, buf, 0, false);
+      }
+    }
+  }
+
+  // Pembacaan warna TCS34725 non-blocking (jalan paralel bersama gerakan arm)
+  if (tcsReady && timeSynced) {
+    const unsigned long waitMs = tcsSettling
+      ? (unsigned long)(steps[stepNow].cycles * 2.4f * 2.0f) + 25
+      : TCS_INTERVAL_MS;
+    if (nowMs - lastTcsMs >= waitMs) {
+      lastTcsMs = nowMs;
+      uint16_t rawR = 0, rawG = 0, rawB = 0, rawC = 0;
+      tcs.getRawData(&rawR, &rawG, &rawB, &rawC);
+      if (rawC > 55000 && stepNow > 0) {
+        stepNow--;
+        tcs.setIntegrationTime(steps[stepNow].atime);
+        tcs.setGain(steps[stepNow].gain);
+        tcsSettling = true;
+      } else if (rawC < 9000 && stepNow < N_STEP - 1) {
+        stepNow++;
+        tcs.setIntegrationTime(steps[stepNow].atime);
+        tcs.setGain(steps[stepNow].gain);
+        tcsSettling = true;
+      } else {
+        tcsSettling = false;
+        const float expo = steps[stepNow].cycles * steps[stepNow].gainX;
+        const float rn = (rawR / expo) / wR;
+        const float gn = (rawG / expo) / wG;
+        const float bn = (rawB / expo) / wB;
+        const int R = keByte(rn), G = keByte(gn), B = keByte(bn);
+        float h, s, v;
+        const char *kelas = namaWarna(rn, gn, bn, h, s, v);
+        uint64_t ts = epochMs();
+        if (ts > 0) {
+          char buf[160];
+          snprintf(buf, sizeof(buf),
+            "{\"device_id\":\"%s\",\"ts\":%llu,\"r\":%d,\"g\":%d,\"b\":%d,\"color_raw\":\"%s\",\"exposure\":%d}",
+            DEVICE_ID, (unsigned long long)ts, R, G, B, kelas, stepNow);
+          mqttPublish(TOPIC_TELEMETRY, buf, 0, false);
+        }
       }
     }
   }

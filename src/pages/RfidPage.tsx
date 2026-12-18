@@ -1,17 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Clock,
+  Copy,
   CreditCard,
+  Plus,
   Radio,
   RefreshCw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Square,
   Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { api, time } from '../lib/api';
-import { PageHeading } from '../components/ui';
+import { Badge, MetricCard, PageHeading } from '../components/ui';
 
 type Card = {
   uid: string;
@@ -40,8 +45,8 @@ const roleTone: Record<string, string> = {
 
 const resultText: Record<string, string> = {
   granted: 'Granted',
-  inactive: 'Card disabled',
-  unknown: 'Unknown card',
+  inactive: 'Disabled',
+  unknown: 'Unknown',
   denied: 'Denied',
 };
 
@@ -57,12 +62,19 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
   const [label, setLabel] = useState('');
   const [role, setRole] = useState('operator');
 
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'disabled'>('all');
+  const [tapFilter, setTapFilter] = useState<'all' | 'granted' | 'rejected'>('all');
+  const [copiedUid, setCopiedUid] = useState('');
+
   const [listening, setListening] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState(0);
   const [listenNote, setListenNote] = useState('');
   const sinceRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
   const deadlineRef = useRef<number>(0);
   const labelInputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   const stopListen = useCallback((note?: string) => {
     if (timerRef.current !== null) {
@@ -70,13 +82,14 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
       timerRef.current = null;
     }
     setListening(false);
+    setSecondsLeft(0);
     if (note !== undefined) setListenNote(note);
   }, []);
 
   const startListen = useCallback(async () => {
     setError('');
     setMessage('');
-    setListenNote('Waiting for a card — tap it on the reader now…');
+    setListenNote('Waiting for a card — tap it on the ESP1 reader now…');
     try {
       const recent = await api<Tap[]>('/rfid/taps?limit=1');
       sinceRef.current = recent.length ? recent[0].id : 0;
@@ -87,10 +100,13 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
     }
 
     setListening(true);
+    setSecondsLeft(30);
     deadlineRef.current = Date.now() + 30_000;
 
     timerRef.current = window.setInterval(async () => {
-      if (Date.now() > deadlineRef.current) {
+      const remaining = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (remaining <= 0) {
         stopListen('No card detected in 30 seconds. Try again.');
         return;
       }
@@ -112,7 +128,7 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
       } catch {
         /* keep listening on transient error */
       }
-    }, 1500);
+    }, 1000);
   }, [cards, stopListen]);
 
   useEffect(
@@ -126,7 +142,7 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
     try {
       const [c, t] = await Promise.all([
         api<Card[]>('/rfid/cards'),
-        api<Tap[]>('/rfid/taps?limit=25'),
+        api<Tap[]>('/rfid/taps?limit=30'),
       ]);
       setCards(c);
       setTaps(t);
@@ -200,13 +216,52 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
     );
   };
 
+  function quickRegister(tapUid: string) {
+    stopListen();
+    setUid(tapUid);
+    setListenNote(`Prefilled UID ${tapUid} from recent tap. Enter holder name and save.`);
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    window.setTimeout(() => labelInputRef.current?.focus(), 120);
+  }
+
+  function copyUid(value: string) {
+    navigator.clipboard?.writeText(value).then(() => {
+      setCopiedUid(value);
+      window.setTimeout(() => setCopiedUid((cur) => (cur === value ? '' : cur)), 1500);
+    });
+  }
+
+  const summary = useMemo(() => {
+    const active = cards.filter((c) => c.active).length;
+    const totalTaps = cards.reduce((acc, c) => acc + c.taps, 0);
+    const granted = taps.filter((t) => t.result === 'granted').length;
+    const rejected = taps.length - granted;
+    return { active, disabled: cards.length - active, totalTaps, granted, rejected };
+  }, [cards, taps]);
+
+  const filteredCards = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return cards.filter((c) => {
+      if (statusFilter === 'active' && !c.active) return false;
+      if (statusFilter === 'disabled' && c.active) return false;
+      if (!q) return true;
+      return c.uid.toLowerCase().includes(q) || c.label.toLowerCase().includes(q);
+    });
+  }, [cards, search, statusFilter]);
+
+  const filteredTaps = useMemo(() => {
+    if (tapFilter === 'granted') return taps.filter((t) => t.result === 'granted');
+    if (tapFilter === 'rejected') return taps.filter((t) => t.result !== 'granted');
+    return taps;
+  }, [taps, tapFilter]);
+
   if (loading) return <div className="loading">Loading RFID cards…</div>;
 
   return (
     <>
       <PageHeading
         title="RFID cards"
-        text="Cards are validated on the server via MQTT, so revoking access never requires reflashing ESP1."
+        text="Server-side card validation over MQTT — revoke or grant access without reflashing ESP1."
         action={
           <button type="button" className="button" onClick={() => void load()} disabled={busy}>
             <RefreshCw size={14} aria-hidden="true" />
@@ -226,16 +281,61 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
         </div>
       )}
 
+      <div className="stats-grid">
+        <MetricCard
+          label="Registered cards"
+          value={String(cards.length)}
+          icon={CreditCard}
+          detail={`${summary.active} active · ${summary.disabled} disabled`}
+          accent="mint"
+        />
+        <MetricCard
+          label="Total recorded taps"
+          value={String(summary.totalTaps)}
+          icon={Radio}
+          detail={`${taps.length} shown in log`}
+          accent="blue"
+        />
+        <MetricCard
+          label="Granted (recent)"
+          value={String(summary.granted)}
+          icon={ShieldCheck}
+          detail="Authorised card taps"
+          accent="mint"
+        />
+        <MetricCard
+          label="Denied / unknown"
+          value={String(summary.rejected)}
+          icon={ShieldAlert}
+          detail="Unregistered or disabled"
+          accent={summary.rejected > 0 ? 'amber' : 'mint'}
+        />
+      </div>
+
       {isAdmin && (
-        <form className="panel rfid-form" onSubmit={addCard}>
+        <form ref={formRef} className="panel rfid-form" onSubmit={addCard}>
           <div className="panel-head">
             <div>
               <h2>
                 <UserPlus size={16} aria-hidden="true" />
                 Register a card
               </h2>
-              <p>Tap a card while listening or type its hex UID manually.</p>
+              <p>Capture the next tap with Listen, pick an unknown tap below, or type the UID.</p>
             </div>
+            {(uid || label) && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  setUid('');
+                  setLabel('');
+                  setListenNote('');
+                }}
+              >
+                <X size={14} aria-hidden="true" />
+                Clear
+              </button>
+            )}
           </div>
 
           <div className="rfid-fields">
@@ -259,7 +359,7 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
                 >
                   {listening ? (
                     <>
-                      <Square size={12} aria-hidden="true" /> Stop
+                      <Square size={12} aria-hidden="true" /> Stop ({secondsLeft}s)
                     </>
                   ) : (
                     <>
@@ -268,7 +368,6 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
                   )}
                 </button>
               </div>
-              <small>Accepts colons, dashes, or plain hex.</small>
             </label>
 
             <label>
@@ -297,12 +396,12 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
             </button>
           </div>
 
-          <p className="rfid-hint">
+          <p className={`rfid-hint ${listening ? 'listening' : ''}`}>
             <Radio size={13} aria-hidden="true" />
             {listening
-              ? 'Listening — tap the card on the reader. The UID fills in automatically.'
+              ? `Listening (${secondsLeft}s) — tap the card on the ESP1 reader. UID fills in automatically.`
               : listenNote ||
-                'Press Listen to capture the next card tap automatically, or type the UID manually.'}
+                'Accepts colons, dashes, or plain hex. Press Listen to capture the next tap automatically.'}
           </p>
         </form>
       )}
@@ -315,10 +414,33 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
               Registered cards
             </h2>
           </div>
-          <span className="badge neutral">{cards.length} cards</span>
+          <div className="rfid-toolbar">
+            <label className="rfid-search">
+              <Search size={14} aria-hidden="true" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search UID or holder…"
+                aria-label="Search registered cards"
+              />
+            </label>
+            <div className="rfid-pills" role="group" aria-label="Filter cards by status">
+              {(['all', 'active', 'disabled'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  className={`rfid-pill ${statusFilter === f ? 'active' : ''}`}
+                  onClick={() => setStatusFilter(f)}
+                >
+                  {f === 'all' ? `All (${cards.length})` : f === 'active' ? `Active (${summary.active})` : `Disabled (${summary.disabled})`}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {cards.length ? (
+        {filteredCards.length ? (
           <div className="table-wrap">
             <table>
               <thead>
@@ -333,26 +455,35 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
                 </tr>
               </thead>
               <tbody>
-                {cards.map((c) => (
+                {filteredCards.map((c) => (
                   <tr key={c.uid}>
                     <td>
-                      <code>{c.uid}</code>
+                      <div className="rfid-uid-cell">
+                        <code>{c.uid}</code>
+                        <button
+                          type="button"
+                          className="rfid-copy-btn"
+                          onClick={() => copyUid(c.uid)}
+                          title="Copy UID"
+                          aria-label={`Copy UID ${c.uid}`}
+                        >
+                          {copiedUid === c.uid ? <Check size={12} /> : <Copy size={12} />}
+                        </button>
+                      </div>
                     </td>
-                    <td>{c.label}</td>
                     <td>
-                      <span className={`badge ${roleTone[c.role] || 'green'}`}>
-                        <span className="badge-dot" aria-hidden="true" />
-                        {c.role}
-                      </span>
+                      <strong>{c.label}</strong>
                     </td>
                     <td>
-                      <span className={`badge ${c.active ? 'green' : 'red'}`}>
-                        <span className="badge-dot" aria-hidden="true" />
+                      <Badge tone={roleTone[c.role] || 'green'}>{c.role}</Badge>
+                    </td>
+                    <td>
+                      <Badge tone={c.active ? 'green' : 'red'}>
                         {c.active ? 'Active' : 'Disabled'}
-                      </span>
+                      </Badge>
                     </td>
                     <td>{c.lastSeen ? time(c.lastSeen, true) : 'Never'}</td>
-                    <td>{c.taps}</td>
+                    <td className="tabular-nums">{c.taps}</td>
                     {isAdmin && (
                       <td className="rfid-actions">
                         <button
@@ -382,8 +513,12 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
         ) : (
           <div className="empty">
             <CreditCard size={24} aria-hidden="true" />
-            <p>No cards registered yet.</p>
-            <small>Register a card above so ESP1 can recognise authorised holders.</small>
+            <p>{cards.length ? 'No cards match your filter.' : 'No cards registered yet.'}</p>
+            <small>
+              {cards.length
+                ? 'Try clearing the search query or switching status filter.'
+                : 'Register a card above so ESP1 can recognise authorised holders.'}
+            </small>
           </div>
         )}
       </section>
@@ -396,10 +531,25 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
               Recent taps
             </h2>
           </div>
-          <span className="badge neutral">{taps.length} shown</span>
+          <div className="rfid-pills" role="group" aria-label="Filter recent taps">
+            {(['all', 'granted', 'rejected'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                className={`rfid-pill ${tapFilter === f ? 'active' : ''}`}
+                onClick={() => setTapFilter(f)}
+              >
+                {f === 'all'
+                  ? `All (${taps.length})`
+                  : f === 'granted'
+                    ? `Granted (${summary.granted})`
+                    : `Rejected (${summary.rejected})`}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {taps.length ? (
+        {filteredTaps.length ? (
           <div className="table-wrap">
             <table>
               <thead>
@@ -409,25 +559,58 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
                   <th>Holder</th>
                   <th>Result</th>
                   <th>Device</th>
+                  {isAdmin && <th>Quick action</th>}
                 </tr>
               </thead>
               <tbody>
-                {taps.map((t, i) => (
+                {filteredTaps.map((t, i) => (
                   <tr key={`${t.ts}-${i}`}>
                     <td>{time(t.ts, true)}</td>
                     <td>
-                      <code>{t.uid}</code>
+                      <div className="rfid-uid-cell">
+                        <code>{t.uid}</code>
+                        <button
+                          type="button"
+                          className="rfid-copy-btn"
+                          onClick={() => copyUid(t.uid)}
+                          title="Copy UID"
+                          aria-label={`Copy UID ${t.uid}`}
+                        >
+                          {copiedUid === t.uid ? <Check size={12} /> : <Copy size={12} />}
+                        </button>
+                      </div>
                     </td>
                     <td>{t.label || '—'}</td>
                     <td>
-                      <span
-                        className={`badge ${t.result === 'granted' ? 'green' : t.result === 'inactive' ? 'amber' : 'red'}`}
+                      <Badge
+                        tone={
+                          t.result === 'granted'
+                            ? 'green'
+                            : t.result === 'inactive'
+                              ? 'amber'
+                              : 'red'
+                        }
                       >
-                        <span className="badge-dot" aria-hidden="true" />
                         {resultText[t.result] || t.result}
-                      </span>
+                      </Badge>
                     </td>
                     <td>{t.deviceId}</td>
+                    {isAdmin && (
+                      <td>
+                        {t.result === 'unknown' ? (
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() => quickRegister(t.uid)}
+                          >
+                            <Plus size={13} aria-hidden="true" />
+                            Register
+                          </button>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -436,8 +619,12 @@ export function RfidPage({ isAdmin }: { isAdmin: boolean }) {
         ) : (
           <div className="empty">
             <ShieldAlert size={24} aria-hidden="true" />
-            <p>No taps recorded yet.</p>
-            <small>Tap a card on the reader once the sensor station is running.</small>
+            <p>{taps.length ? 'No taps match this filter.' : 'No taps recorded yet.'}</p>
+            <small>
+              {taps.length
+                ? 'Switch to All to see every tap event.'
+                : 'Tap a card on the reader once the sensor station is running.'}
+            </small>
           </div>
         )}
 

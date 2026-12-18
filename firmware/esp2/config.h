@@ -48,3 +48,4 @@
 // ── Kontrol & watchdog ──────────────────────────────────────────────────────
 #define JOG_WATCHDOG_MS 500   // hentikan jog jika keepalive terputus > 500 ms
 #define STATUS_INTERVAL_MS 5000
+#define TCS_INTERVAL_MS 1500  // pembacaan warna non-blocking tiap 1.5 detik
